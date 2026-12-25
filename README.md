@@ -2,26 +2,66 @@
 
 Minecraft: Java Edition launcher untuk Windows — dibangun dari nol dengan **Tauri 2**, **Rust**, dan **React**. Runtime Java 8, 17, 21, dan 25 dibundel di dalam aplikasi; seluruh daftar versi diambil langsung dari API Mojang.
 
-> **Desain: "Editorial Ink"** — dark mode dengan tipografi editorial (Instrument Serif · Inter Tight · JetBrains Mono) dan satu aksen Vermillion `#F54927`.
+> **Desain** — gelap dan tenang: latar near-black, teks warm off-white, satu aksen Vermillion `#F54927`, tipografi Instrument Serif · Inter Tight · JetBrains Mono. Tanpa gradien, glow, bayangan, atau tekstur dekoratif.
 
 ## Status
 
 | Fase | Isi | Status |
 |---|---|---|
-| 0 | Fondasi repo, Tauri + React, shell desain "Editorial Ink", runtime built-in (Java 8/17/21/25), status runtime | ✅ Selesai |
-| 1 | Core Rust: manifest Mojang, resolver, downloader SHA-1, argumen launch, CLI headless → main menu 1.21.x | ⏳ Berikutnya |
-| 2 | UI fungsional: katalog versi nyata, instance, unduh, Mainkan, log | ⬜ |
+| 0 | Fondasi repo, Tauri + React, shell UI, runtime built-in (Java 8/17/21/25), status runtime | ✅ Selesai |
+| 1 | Core Rust: manifest Mojang, resolver, downloader SHA-1, argumen launch, CLI headless → main menu 1.21.x | ✅ Selesai |
+| 2 | UI fungsional: katalog versi nyata, instance, unduh, Mainkan, log | ⬜ Berikutnya |
 | 3 | Semua runtime & versi fokus (1.20.4, 1.21.11, 26.1.x, 26.4.1) | ⬜ |
 | 4 | Polish & installer NSIS `0.1.0` | ⬜ |
 
 Rencana lengkap ada di [`plan.md`](plan.md).
 
-## Fitur saat ini (Fase 0)
+## Fitur saat ini
 
 - Jendela Tauri tanpa dekorasi dengan title bar kustom (drag, perkecil, perbesar, tutup).
-- Onboarding profil offline (username 1–16 karakter) — untuk singleplayer. Akun Microsoft menyusul di fase terpisah.
-- Halaman **Beranda**, **Versi** (pratinjau tata letak indeks), **Pengaturan** (ubah nama offline, daftar runtime built-in), dan **Tentang** (lisensi & komponen).
-- Backend Rust `get_runtime_status` + `get_app_info`: mendeteksi runtime Java built-in beserta versi, rilis, dan lokasinya.
+- Onboarding profil offline (username 3–16 karakter) untuk singleplayer. Akun Microsoft menyusul di fase terpisah.
+- Halaman **Beranda**, **Versi** (pemetaan runtime + perintah CLI), **Pengaturan** (nama offline, status runtime built-in, lokasi data), dan **Tentang** (lisensi & komponen).
+- Backend Tauri `get_runtime_status` + `get_app_info`: mendeteksi runtime Java built-in beserta versi, rilis, lisensi, dan lokasinya.
+- **Mesin peluncuran Rust** (`crates/clux-core`): manifest & cache, rule evaluator Windows, resolusi library + natives x64, unduhan paralel dengan verifikasi SHA-1 dan pemakaian ulang file valid, ekstraksi natives, aset, argumen JVM/game, akun offline, peluncuran proses.
+- **CLI headless** (`crates/clux-cli`): daftar versi, pasang versi, dan jalankan Minecraft langsung dari terminal.
+
+## CLI Headless
+
+```powershell
+# dari root repo (butuh Rust MSVC + runtime built-in dari scripts/setup-runtimes.ps1)
+cargo run --manifest-path crates\Cargo.toml -p clux-cli -- versions --kind release --limit 10
+cargo run --manifest-path crates\Cargo.toml -p clux-cli -- versions --search 1.21
+
+cargo run --manifest-path crates\Cargo.toml -p clux-cli -- install 1.21.11
+cargo run --manifest-path crates\Cargo.toml -p clux-cli -- launch 1.21.11 --offline Clux
+```
+
+Atau pakai binary hasil build: `crates\target\debug\clux.exe` (atau `crates\target\release\clux.exe` setelah `cargo build --release --manifest-path crates\Cargo.toml`).
+
+| Perintah | Keterangan |
+|---|---|
+| `clux versions [--kind release\|snapshot\|old_beta\|old_alpha\|all] [--search <teks>] [--limit <n>]` | Daftar versi dari manifest resmi Mojang |
+| `clux install <versi>` | Unduh version JSON, client jar, libraries, natives, logging config, dan aset ke folder data |
+| `clux launch <versi> --offline <nama> [opsi]` | Pasang bila perlu lalu jalankan Minecraft; log dialirkan ke terminal |
+
+Opsi `launch`:
+
+- `--instance <nama>` — folder instance di `instances\<nama>\` (default: id versi, mis. `1.21.11`).
+- `--memory <MB>` / `--min-memory <MB>` — batas heap maksimum/minimum (default 2048 / 512).
+- `--width <px>` / `--height <px>` — ukuran jendela kustom (harus berpasangan; tanpa ini memakai ukuran bawaan manifest, 854 × 480).
+- `--detach` — lepas proses latar dan langsung kembali ke terminal.
+- `--dry-run` — pastikan terpasang lalu cetak perintah Java tanpa menjalankannya.
+- `-- <argumen game>` — argumen tambahan untuk Minecraft.
+
+Opsi global (sebelum subperintah atau di mana saja): `--data-dir <path>` dan `--runtimes-dir <path>`; keduanya juga bisa lewat env `CLUX_DATA_DIR` / `CLUX_RUNTIMES_DIR`.
+
+Perilaku penting:
+
+- File yang SHA-1-nya cocok dipakai ulang; unduhan diverifikasi SHA-1 dan file rusak diunduh ulang.
+- Natives `natives-windows` (x64) diekstrak ke `natives\<sha1-16>\` dengan penanda `.clux-natives`; jar natives tidak masuk classpath.
+- Akun offline: UUID deterministik (v3) dari nama pemain, `access_token="0"`, `user_type="legacy"`.
+- Java dipilih otomatis dari `javaVersion.majorVersion` manifest (8/17/21/25) memakai runtime built-in.
+- Server Mojang menolak token offline (401) untuk profil/Realms; ini normal dan tidak menghalangi main menu maupun singleplayer.
 
 ## Persyaratan Pengembangan
 
@@ -70,15 +110,21 @@ npm.cmd run tauri dev
 npm.cmd run typecheck
 npm.cmd run build
 
+# Test & build mesin peluncur Rust
+cargo test --manifest-path crates\Cargo.toml
+cargo build --manifest-path crates\Cargo.toml
+
 # Build installer NSIS
 npm.cmd run tauri build
 ```
 
 Atau pakai pembungkus: `scripts/dev.ps1` dan `scripts/build.ps1`.
 
-Hasil installer NSIS ada di `src-tauri/target/release/bundle/nsis/`. Build Fase 0 dengan keempat runtime menghasilkan `Clux Launcher_0.1.0_x64-setup.exe` sekitar **114 MB** (x64, mode `currentUser`).
+Hasil installer NSIS ada di `src-tauri/target/release/bundle/nsis/`. Build dengan keempat runtime menghasilkan `Clux Launcher_0.1.0_x64-setup.exe` sekitar **114 MB** (x64, mode `currentUser`).
 
 > Runtime JRE ikut dipaketkan ke installer. Tanpa menjalankan `scripts/setup-runtimes.ps1`, aplikasi tetap bisa dibangun tetapi keempat runtime akan tampil "Belum ada".
+
+> CLI mencari runtime di `--runtimes-dir`, lalu env `CLUX_RUNTIMES_DIR`, lalu `resources/runtimes` atau `runtimes` relatif terhadap binary, lalu `src-tauri/resources/runtimes` di root repo / direktori kerja. Menjalankan dari root repo langsung bekerja tanpa konfigurasi tambahan.
 
 ## Struktur Proyek
 
@@ -94,6 +140,10 @@ clux-experiment/
 │  ├─ capabilities/         # izin jendela & plugin
 │  ├─ icons/                # ikon aplikasi (app-icon.svg → generated)
 │  └─ resources/runtimes/   # JRE built-in (gitignored, diisi script)
+├─ crates/                  # Workspace Rust mesin peluncur
+│  ├─ clux-core/            # library: manifest, rules, resolver, download, args, runtime, install, launch
+│  ├─ clux-core/tests/      # unit test + fixture version JSON Mojang (1.20.4, 1.21.4, 1.21.11, 26.4.1)
+│  └─ clux-cli/             # CLI: clux versions | install | launch
 ├─ scripts/                 # setup-runtimes.ps1, dev.ps1, build.ps1
 ├─ plan.md                  # Rencana proyek lengkap
 └─ LICENSE                  # GNU GPLv3
@@ -103,12 +153,12 @@ clux-experiment/
 
 ```
 %APPDATA%\CluxLauncher\
-├─ meta\        # cache version_manifest_v2.json (Fase 1)
-├─ versions\    # version JSON per versi (Fase 1)
-├─ libraries\   # library Maven dari Mojang (Fase 1)
-├─ assets\      # asset index & objek (Fase 1)
-├─ natives\     # natives hasil ekstrak (Fase 1)
-├─ instances\   # instance.json, game\, logs\ (Fase 1)
+├─ meta\        # cache version_manifest_v2.json
+├─ versions\    # version JSON + client jar per versi
+├─ libraries\   # library Maven dari Mojang
+├─ assets\      # asset index, objek, logging config
+├─ natives\     # natives hasil ekstrak (<sha1-16>\)
+├─ instances\   # <instance>\instance.json, game\, logs\launch.log
 └─ logs\        # log aplikasi
 ```
 

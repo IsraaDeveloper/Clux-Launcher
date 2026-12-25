@@ -7,7 +7,7 @@ Dokumen ini menggantikan rencana-rencana sebelumnya. Fase 0 sudah dieksekusi; ko
 - **Package / identifier:** `com.israadev.cluxlauncher`
 - **Target:** Windows 10/11 64-bit (x64)
 - **Repo:** https://github.com/IsraaDeveloper/Clux-Launcher (branch `main`, lisensi GPLv3)
-- **Status:** Fase 0 selesai — shell "Editorial Ink" + runtime Temurin 8/17/21/25 built-in terdeteksi; menunggu aba-aba untuk Fase 1 ([Bagian 12](#12-keputusan-final))
+- **Status:** Fase 0 dan Fase 1 selesai — core Rust + CLI headless berhasil membuka Minecraft 1.21.11 sampai main menu; UI disederhanakan menjadi gelap minimalis; berikutnya Fase 2 ([Bagian 12](#12-keputusan-final))
 - **Terakhir diperbarui:** 2026-12-25
 
 ---
@@ -97,62 +97,62 @@ Total resource runtime di installer: **±400–550 MB** (terkompresi di installe
 
 ---
 
-## 4. Desain: "Editorial Ink"
+## 4. Desain: gelap minimalis
 
-Konsep: launcher yang terasa seperti **majalah/arsip editorial cetak di atas kertas gelap** — bukan launcher gamer dengan kartu neon dan gradien. Minimalis, tipografi sebagai bintang utama, tapi navigasi tetap jelas dan langsung bisa dipahami.
+Konsep: launcher yang tenang dan fungsional — latar near-black, teks warm off-white, satu aksen Vermillion, tipografi sebagai pembeda. Tidak ada dekorasi yang tidak punya fungsi. (Awalnya "Editorial Ink"; sejak redesain UI, seluruh efek dekoratif — gradien, glow, bayangan, tekstur grain/noise, nomor indeks, panah, dan kalimat pemasaran — dihapus.)
 
 ### 4.1 Prinsip
 
-- **Tipografi dulu, dekorasi belakangan.** Tidak ada card bertumpuk, shadow tebal, atau ikon berlebihan. Pemisah memakai hairline rule tipis.
-- **Satu aksen saja.** Dasar near-black + teks warm paper white + satu warna aksen yang berani.
-- **Asimetri terkendali.** Grid 12 kolom, judul besar rata kiri, metadata monospace di kolom sempit kanan.
-- **Motion halus.** Transisi 120–200 ms `ease-out`, fade/translate kecil, menghormati `prefers-reduced-motion`.
-- **Tetap mudah dipahami.** Label jelas berbahasa Indonesia, tombol utama selalu terlihat, status unduhan/bermain tidak pernah ambigu.
+- **Fungsi dulu.** Setiap elemen harus memberi informasi atau aksi. Tidak ada hero pemasaran, slogan, penomoran, atau ornamen.
+- **Satu aksen saja.** Dasar near-black + teks warm paper white + satu warna aksen; status siap memakai titik aksen, status kosong memakai titik bergaris.
+- **Datar sepenuhnya.** Tanpa gradien, `box-shadow`, glow, blur, grain/noise, atau garis dekoratif.
+- **Tipografi jelas.** Judul dan isi memakai Inter Tight; Instrument Serif hanya untuk wordmark; JetBrains Mono untuk metadata, path, dan perintah.
+- **Motion seperlunya.** Transisi 120 ms untuk hover/fokus; menghormati `prefers-reduced-motion`.
+- **Tetap mudah dipahami.** Label jelas berbahasa Indonesia, tombol utama selalu terlihat, status tidak pernah ambigu.
 
 ### 4.2 Design Tokens
 
 | Token | Nilai | Keterangan |
 |---|---|---|
 | `--ink` | `#0B0B0C` | Latar utama |
-| `--ink-2` | `#131315` | Permukaan sekunder (input, baris hover) |
+| `--ink-2` | `#131315` | Permukaan sekunder (input, item nav aktif, panel) |
+| `--ink-3` | `#1A1A1D` | Permukaan tersier |
 | `--paper` | `#F2EFE6` | Teks utama (warm off-white) |
+| `--paper-dim` | `rgba(242,239,230,.72)` | Teks isi sekunder |
 | `--muted` | `#8C887E` | Teks sekunder/metadata |
-| `--line` | `rgba(242,239,230,.12)` | Hairline |
-| `--accent` | `#F54927` | "Vermillion" — satu-satunya aksen (hover `#FF6A4A`, bisa diganti via satu variabel) |
-| `--danger` | `#FF7A66` | Teks/status error & stop (lebih terang dari aksen agar terbaca di atas `--ink`) |
+| `--line` | `rgba(242,239,230,.10)` | Hairline pemisah |
+| `--line-strong` | `rgba(242,239,230,.22)` | Border input, track scrollbar |
+| `--accent` | `#F54927` | "Vermillion" — satu-satunya aksen (hover `#FF6A4A`, teks di atasnya `#140503`) |
+| `--danger` | `#FF7A66` | Teks/status error (lebih terang dari aksen agar terbaca di atas `--ink`) |
 
 - **Font (dibundel lokal, woff2, OFL):**
-  - Display: **Instrument Serif** (regular + italic) — judul besar, angka versi, aksen italic.
-  - UI/body: **Inter Tight** — teks antarmuka, 14–15 px.
-  - Mono: **JetBrains Mono** — metadata, versi di daftar, progress, log; uppercase + letter-spacing 0.08em untuk label kecil.
-- **Skala:** display `clamp(56px, 7vw, 112px)`; h2 28–36 px; body 14–15 px; mono label 11–12 px.
-- **Bentuk:** sudut 0–2 px; tombol utama berbentuk bar lebar dengan panah `→`; fokus keyboard berupa outline aksen 2 px.
-- **Tekstur:** grain/noise SVG sangat tipis (opacity ±0.035) di latar; tanpa gambar latar berat.
+  - **Instrument Serif** — hanya wordmark `Clux` di rail dan panel onboarding.
+  - **Inter Tight** — judul halaman (24 px), isi (13,5–14,5 px), tombol, input.
+  - **JetBrains Mono** — label bagian, metadata runtime, nilai path, perintah CLI, status (10–12 px; uppercase + letter-spacing 0.08em untuk label kecil).
+- **Bentuk:** sudut 0–2 px, border 1 px, tombol utama blok aksen datar; fokus keyboard berupa outline aksen 2 px.
+- **Tekstur:** tidak ada. Latar polos `--ink`.
 
-### 4.3 Signature Elements
+### 4.3 Elemen Utama
 
-1. **Wordmark** `Clux` (serif italic) + `LAUNCHER` (mono uppercase) di rail kiri.
-2. **Hero beranda:** kalimat besar dua baris, mis. *"Pilih dunia. / Tekan mulai."* dengan satu kata italic aksen; di bawahnya ringkasan instance terakhir dalam mono.
-3. **Daftar versi sebagai indeks katalog:** tiap baris berisi nama versi dalam serif besar, tag tipe (`RELEASE`, `SNAPSHOT`, `LAMA`), chip Java (`JAVA 21`), dan status dukungan berupa titik + teks. Hover memunculkan garis aksen tipis dan `buat instance →`. Tanpa kotak kartu.
-4. **Progress unduhan** bergaya bar tersegmentasi tipis + persentase mono + nama file yang sedang diunduh.
-5. **Log viewer** bergaya halaman terminal editorial: monospace, nomor baris tipis, pencarian teks.
+1. **Wordmark** `Clux` (serif) di rail kiri; klik kembali ke Beranda.
+2. **Rail** berisi navigasi teks (`Beranda`, `Versi`, `Pengaturan`, `Tentang`), nama pemain offline, dan status runtime `n/4 runtime siap` dengan titik status.
+3. **Header halaman** seragam: judul + satu kalimat deskripsi, dipisahkan hairline dari isi.
+4. **Bagian** (`section`) dengan judul kecil, hairline, dan isi berupa daftar baris atau pasangan `dt/dd`; tanpa kartu bertumpuk.
+5. **Daftar baris** (runtime, pemetaan versi, komponen): label di kiri, detail di tengah, status di kanan.
 6. **Title bar kustom** tanpa dekorasi (drag region + kontrol minimalis), menyatu dengan latar.
-7. **Empty states** berupa kutipan tipografi singkat, bukan ilustrasi.
+7. **Command list** monospace dengan prompt `$` untuk perintah CLI di halaman Versi.
 
 ### 4.4 Peta Layar
 
 | Layar | Isi |
 |---|---|
-| Pertama kali | Nama panggilan offline (username), ringkasan singkat, tombol "Mulai" |
-| Beranda | Hero, aksi cepat (lanjutkan instance terakhir), daftar instance ringkas, status runtime built-in |
-| Versi | Semua versi dari API Mojang; pencarian; tab filter `Semua · Release · Snapshot · Didukung`; indeks katalog; tombol buat instance; muat ulang manifest |
-| Instance | Nama versi besar, status dukungan, tombol **Mainkan**; pengaturan instance (RAM, resolusi, renderer 26.2+, argumen JVM tambahan); log; hapus; buka folder game |
-| Unduhan | Drawer/panel antrean unduhan dengan progress per file & total; bisa dibatalkan |
-| Bermain | Status proses, tombol **Hentikan**, log live ringkas |
-| Pengaturan | RAM default, resolusi, renderer, lokasi data, (runtime info read-only), bahasa Indonesia |
-| Tentang | Versi aplikasi, lisensi GPLv3, daftar komponen pihak ketiga |
+| Pertama kali | Panel nama pemain offline (username 3–16 karakter) dan tombol "Lanjut" |
+| Beranda | Ringkasan (profil, runtime, folder data, versi) + daftar runtime Java bawaan |
+| Versi | Pemetaan versi → runtime + perintah CLI (katalog dan pemasangan lewat UI menyusul di Fase 2) |
+| Pengaturan | Ubah nama offline, status runtime Java (versi, rilis, folder, atau alasan belum tersedia), lokasi data |
+| Tentang | Deskripsi singkat, versi, identifier, lisensi, repositori, komponen pihak ketiga, catatan hukum |
 
-Navigasi: rail kiri ramping berisi `01 BERANDA · 02 VERSI · 03 PENGATURAN · 04 TENTANG` (teks mono), plus area status kecil di bawah (profil offline & status runtime). Jendela default 1180×760, minimum 980×640, resizable.
+Navigasi: rail kiri ramping berisi empat item teks tanpa nomor; status profil & runtime di bagian bawah. Jendela default 1180×760, minimum 980×640, resizable.
 
 ---
 
@@ -266,10 +266,11 @@ Repo saat ini hanya berisi `LICENSE`; Fase 0 dimulai dengan clone ke folder kerj
 - **Selesai bila:** aplikasi tampil dengan shell desain baru & keempat runtime terdeteksi. Push.
 
 ### Fase 1 — Core Rust + peluncuran vanilla headless
-- [ ] `crates/clux-core`: manifest + cache, parser version JSON, rule evaluator Windows, resolver, downloader SHA1 dengan progress, builder argumen, instance/settings store, pemetaan runtime.
-- [ ] Unit test `clux-core` dengan fixture version JSON (1.20.4, 1.21.4, 26.4.1); file uji di `docs/fixtures` atau `crates/clux-core/tests/`.
-- [ ] `crates/clux-cli`: `clux versions`, `clux install <id>`, `clux launch <id> --offline <nama>`.
-- **Selesai bila:** `clux launch 1.21.x --offline Clux` membuka Minecraft sampai **main menu** dari terminal. Push.
+- [x] `crates/clux-core`: manifest + cache, parser version JSON, rule evaluator Windows, resolver, downloader SHA1 dengan progress, builder argumen, instance/settings store, pemetaan runtime.
+- [x] Unit test `clux-core` dengan fixture version JSON (1.20.4, 1.21.4, 1.21.11, 26.4.1) di `crates/clux-core/tests/fixtures/` — 36 test lulus.
+- [x] `crates/clux-cli`: `clux versions`, `clux install <id>`, `clux launch <id> --offline <nama>`.
+- [x] Redesain UI ke gelap minimalis (hapus gradien, glow, grain, ornamen, dan konten pemasaran).
+- **Selesai bila:** `clux launch 1.21.x --offline Clux` membuka Minecraft sampai **main menu** dari terminal. ✅ Diverifikasi dengan 1.21.11 (Java 21): unduh 4.655 file (525,9 MB), pemakaian ulang 100% pada jalankan ulang, jendela "Minecraft 1.21.11" sampai main menu, keluar bersih (exit 0). Push.
 
 ### Fase 2 — UI utama yang fungsional
 - [ ] Onboarding username offline; Beranda; halaman Versi (API Mojang, cari, filter, badge dukungan, buat instance); halaman Instance.

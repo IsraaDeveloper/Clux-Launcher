@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# bundled runtimes & download cache (fetched by scripts/setup-runtimes.ps1)
+src-tauri/resources/runtimes/
+src-tauri/resources/.cache/
+
+# logs & env
+*.log
+npm-debug.log*
+.env
+.env.*
+*.local
+
+# editors / os
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.njsproj
+*.sln
+*.sw?

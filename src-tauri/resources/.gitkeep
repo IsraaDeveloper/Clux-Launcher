@@ -1,0 +1,2 @@
+# Runtime JREs are fetched into `runtimes/` by `scripts/setup-runtimes.ps1`.
+# They are intentionally ignored by git (see the repository `.gitignore`).

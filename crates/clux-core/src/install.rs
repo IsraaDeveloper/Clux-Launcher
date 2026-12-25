@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use reqwest::Client;
 
-use crate::assets::{object_url, AssetIndex};
-use crate::download::{download_all, DownloadTask, ProgressFn};
+use crate::assets::{AssetIndex, object_url};
+use crate::download::{CancelFn, DownloadTask, ProgressFn, download_all_cancellable};
 use crate::error::{CluxError, IoResultExt, Result};
 use crate::manifest::{ensure_version_json, resolve_version_id};
 use crate::paths::DataPaths;
-use crate::resolver::{resolve_version, ResolvedVersion};
+use crate::resolver::{ResolvedVersion, resolve_version};
 use crate::rules::RuleContext;
 use crate::version::{VersionJson, VersionManifest};
 
@@ -26,6 +26,52 @@ const NATIVES_MARKER: &str = ".clux-natives";
 pub struct NativeArchive {
     pub archive: PathBuf,
     pub exclude: Vec<String>,
+}
+
+/// Coarse installation phases, reported before each phase starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallStage {
+    Version,
+    Files,
+    Natives,
+    Assets,
+}
+
+impl InstallStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InstallStage::Version => "version",
+            InstallStage::Files => "files",
+            InstallStage::Natives => "natives",
+            InstallStage::Assets => "assets",
+        }
+    }
+}
+
+/// Callback notified when the installer enters a new phase.
+pub type StageFn = Arc<dyn Fn(InstallStage) + Send + Sync>;
+
+/// Optional hooks for observers of an installation. All fields are optional.
+#[derive(Clone, Default)]
+pub struct InstallHooks {
+    pub progress: Option<ProgressFn>,
+    pub stage: Option<StageFn>,
+    pub cancel: Option<CancelFn>,
+}
+
+impl InstallHooks {
+    fn report(&self, stage: InstallStage) {
+        if let Some(callback) = &self.stage {
+            callback(stage);
+        }
+    }
+
+    fn check_cancel(&self) -> Result<()> {
+        if self.cancel.as_ref().map(|cancel| cancel()).unwrap_or(false) {
+            return Err(CluxError::Cancelled);
+        }
+        Ok(())
+    }
 }
 
 /// Result of `ensure_installed`.
@@ -77,7 +123,24 @@ pub async fn ensure_installed(
     ctx: &RuleContext,
     progress: Option<ProgressFn>,
 ) -> Result<InstallReport> {
-    let progress = progress.unwrap_or_else(noop_progress);
+    let hooks = InstallHooks {
+        progress,
+        ..Default::default()
+    };
+    ensure_installed_with_hooks(client, paths, manifest, query, ctx, hooks).await
+}
+
+/// Like [`ensure_installed`], with phase and cancellation hooks.
+pub async fn ensure_installed_with_hooks(
+    client: &Client,
+    paths: &DataPaths,
+    manifest: &VersionManifest,
+    query: &str,
+    ctx: &RuleContext,
+    hooks: InstallHooks,
+) -> Result<InstallReport> {
+    let progress = hooks.progress.clone().unwrap_or_else(noop_progress);
+    hooks.check_cancel()?;
 
     let version_id = resolve_version_id(manifest, query)?;
     let entry = manifest
@@ -85,11 +148,15 @@ pub async fn ensure_installed(
         .ok_or_else(|| CluxError::VersionNotFound(version_id.clone()))?;
 
     // 1. Version JSON (verified against the manifest SHA-1).
+    hooks.report(InstallStage::Version);
     let json_path = ensure_version_json(client, paths, entry).await?;
-    let version: VersionJson = serde_json::from_str(&std::fs::read_to_string(&json_path).at(&json_path)?)?;
+    let version: VersionJson =
+        serde_json::from_str(&std::fs::read_to_string(&json_path).at(&json_path)?)?;
     let resolved = resolve_version(&version, ctx);
+    hooks.check_cancel()?;
 
     // 2. Client jar, libraries, logging config and asset index.
+    hooks.report(InstallStage::Files);
     let mut phase_a: Vec<DownloadTask> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
@@ -153,9 +220,18 @@ pub async fn ensure_installed(
         }
     }
 
-    let summary_a = download_all(client, phase_a, CLIENT_CONCURRENCY, progress.clone()).await?;
+    let summary_a = download_all_cancellable(
+        client,
+        phase_a,
+        CLIENT_CONCURRENCY,
+        progress.clone(),
+        hooks.cancel.clone(),
+    )
+    .await?;
+    hooks.check_cancel()?;
 
     // 3. Natives extraction (skipped when the marker matches the hash).
+    hooks.report(InstallStage::Natives);
     let natives_dir = paths.natives_dir(&resolved.natives_hash);
     let natives_archives: Vec<NativeArchive> = resolved
         .native_libraries()
@@ -172,6 +248,7 @@ pub async fn ensure_installed(
     })
     .await
     .map_err(|err| CluxError::Launch(format!("gagal mengekstrak natives: {err}")))??;
+    hooks.check_cancel()?;
 
     // 4. Asset objects, keyed by hash so versions share them.
     let mut report = InstallReport {
@@ -197,10 +274,15 @@ pub async fn ensure_installed(
             .logging
             .as_ref()
             .map(|logging| paths.logging_file(&logging.file_id)),
-        logging_argument: resolved.logging.as_ref().map(|logging| logging.argument.clone()),
+        logging_argument: resolved
+            .logging
+            .as_ref()
+            .map(|logging| logging.argument.clone()),
     };
 
     if let Some(index_ref) = &resolved.asset_index {
+        hooks.check_cancel()?;
+        hooks.report(InstallStage::Assets);
         let index_path = paths.asset_index_file(&index_ref.id);
         report.asset_index_file = Some(index_path.clone());
         let index = AssetIndex::parse(&std::fs::read_to_string(&index_path).at(&index_path)?)?;
@@ -222,7 +304,14 @@ pub async fn ensure_installed(
             ));
         }
 
-        let summary_b = download_all(client, asset_tasks, ASSET_CONCURRENCY, progress).await?;
+        let summary_b = download_all_cancellable(
+            client,
+            asset_tasks,
+            ASSET_CONCURRENCY,
+            progress,
+            hooks.cancel.clone(),
+        )
+        .await?;
         report.files_total += summary_b.total_files;
         report.files_downloaded += summary_b.downloaded_files;
         report.files_skipped += summary_b.skipped_files;
@@ -287,7 +376,11 @@ fn extract_archive(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         if raw_name.starts_with("META-INF/") || raw_name.contains('/') && raw_name.ends_with('/') {
             continue;
         }
-        if raw_name.contains("..") || raw_name.starts_with('/') || raw_name.starts_with('\\') || raw_name.contains(':') {
+        if raw_name.contains("..")
+            || raw_name.starts_with('/')
+            || raw_name.starts_with('\\')
+            || raw_name.contains(':')
+        {
             continue;
         }
         if exclude.iter().any(|prefix| raw_name.starts_with(prefix)) {
@@ -333,7 +426,10 @@ mod tests {
     fn native_class_helper_matches_arch() {
         use crate::resolver::native_classifier_matches_arch;
         assert!(native_classifier_matches_arch("natives-windows", "x86_64"));
-        assert!(!native_classifier_matches_arch("natives-windows-arm64", "x86_64"));
+        assert!(!native_classifier_matches_arch(
+            "natives-windows-arm64",
+            "x86_64"
+        ));
     }
 
     #[test]
@@ -386,11 +482,17 @@ mod tests {
         let resolved = resolve_version(&version, &RuleContext::windows_x64());
         let classpath = build_classpath(&paths, &resolved);
         assert_eq!(classpath[0], paths.version_jar("1.21.11"));
-        assert_eq!(
-            classpath.len(),
-            1 + resolved.classpath_libraries().count()
+        assert_eq!(classpath.len(), 1 + resolved.classpath_libraries().count());
+        assert!(
+            classpath
+                .iter()
+                .all(|entry| entry.starts_with(paths.libraries_dir())
+                    || entry == &paths.version_jar("1.21.11"))
         );
-        assert!(classpath.iter().all(|entry| entry.starts_with(paths.libraries_dir()) || entry == &paths.version_jar("1.21.11")));
-        assert!(!classpath.iter().any(|entry| entry.to_string_lossy().contains("natives-")));
+        assert!(
+            !classpath
+                .iter()
+                .any(|entry| entry.to_string_lossy().contains("natives-"))
+        );
     }
 }

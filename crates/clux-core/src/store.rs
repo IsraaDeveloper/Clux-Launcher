@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::args::{DEFAULT_MEMORY_MAX_MB, DEFAULT_MEMORY_MIN_MB};
 use crate::error::{IoResultExt, Result};
-use crate::paths::{sanitize_id, DataPaths};
+use crate::paths::{DataPaths, sanitize_id};
 
 /// Seconds since the Unix epoch.
 pub fn now_unix() -> u64 {
@@ -17,12 +17,35 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Optional window size passed to Minecraft for one launch.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Resolution {
+    /// Clamps the size to a sane range; zero or absurd values become `None`.
+    pub fn normalized(self) -> Option<Self> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        Some(Self {
+            width: self.width.clamp(320, 7680),
+            height: self.height.clamp(240, 4320),
+        })
+    }
+}
+
 /// `<root>/config.json` — launcher-wide settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LauncherConfig {
     pub memory_min_mb: u32,
     pub memory_max_mb: u32,
+    /// Default custom window size; `None` leaves Minecraft's own default.
+    pub resolution: Option<Resolution>,
     /// Last successfully launched version id.
     pub last_version: Option<String>,
     /// Last username used (informational).
@@ -37,6 +60,7 @@ impl Default for LauncherConfig {
         Self {
             memory_min_mb: DEFAULT_MEMORY_MIN_MB,
             memory_max_mb: DEFAULT_MEMORY_MAX_MB,
+            resolution: None,
             last_version: None,
             last_username: None,
             java_major_override: None,
@@ -63,9 +87,12 @@ impl LauncherConfig {
         if self.memory_max_mb == 0 {
             self.memory_max_mb = DEFAULT_MEMORY_MAX_MB;
         }
+        self.memory_min_mb = self.memory_min_mb.clamp(128, 65_536);
+        self.memory_max_mb = self.memory_max_mb.clamp(128, 65_536);
         if self.memory_max_mb < self.memory_min_mb {
             self.memory_max_mb = self.memory_min_mb;
         }
+        self.resolution = self.resolution.and_then(Resolution::normalized);
         self
     }
 }
@@ -73,6 +100,14 @@ impl LauncherConfig {
 /// Writes `config.json` atomically (write to `.tmp`, then rename).
 pub fn save_config(paths: &DataPaths, config: &LauncherConfig) -> Result<()> {
     write_json(&paths.config_file(), config)
+}
+
+/// Graphics backend accepted by 26.2+ versions through `--graphicsBackend`.
+pub const GRAPHICS_BACKENDS: [&str; 3] = ["default", "opengl", "vulkan"];
+
+/// True for the backend value the version accepts on its command line.
+pub fn is_valid_graphics_backend(value: &str) -> bool {
+    GRAPHICS_BACKENDS.contains(&value)
 }
 
 /// `<root>/instances/<id>/instance.json`.
@@ -85,6 +120,78 @@ pub struct InstanceConfig {
     pub created_at: u64,
     #[serde(default)]
     pub last_played: Option<u64>,
+    /// Per-instance memory override; `None` follows the launcher default.
+    #[serde(default)]
+    pub memory_min_mb: Option<u32>,
+    #[serde(default)]
+    pub memory_max_mb: Option<u32>,
+    /// Per-instance window size; `None` follows the launcher default.
+    #[serde(default)]
+    pub resolution: Option<Resolution>,
+    /// `default` / `opengl` / `vulkan` for 26.2+; `None` uses the version default.
+    #[serde(default)]
+    pub graphics_backend: Option<String>,
+    /// Extra JVM flags split on whitespace (quotes supported).
+    #[serde(default)]
+    pub extra_jvm_args: Vec<String>,
+}
+
+impl InstanceConfig {
+    /// Clamps instance overrides to sane values and drops unknown backends.
+    pub fn normalize(mut self) -> Self {
+        if let Some(min) = self.memory_min_mb {
+            self.memory_min_mb = Some(min.clamp(128, 65_536));
+        }
+        if let Some(max) = self.memory_max_mb {
+            self.memory_max_mb = Some(max.clamp(128, 65_536));
+        }
+        if let (Some(min), Some(max)) = (self.memory_min_mb, self.memory_max_mb) {
+            if max < min {
+                self.memory_max_mb = Some(min);
+            }
+        }
+        self.resolution = self.resolution.and_then(Resolution::normalized);
+        self.graphics_backend = self
+            .graphics_backend
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| is_valid_graphics_backend(value))
+            .filter(|value| value != "default");
+        self
+    }
+}
+
+/// Splits a whitespace-separated argument line, keeping quoted groups intact.
+/// An unterminated quote takes the rest of the line.
+pub fn split_args(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut touched = false;
+    for ch in input.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            touched = true;
+        } else if ch.is_whitespace() {
+            if touched || !current.is_empty() {
+                args.push(std::mem::take(&mut current));
+                touched = false;
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if touched || !current.is_empty() {
+        args.push(current);
+    }
+    args
 }
 
 /// Loads an instance file. The version id is checked against `expected`
@@ -92,15 +199,21 @@ pub struct InstanceConfig {
 pub fn load_instance(paths: &DataPaths, instance_id: &str) -> Option<InstanceConfig> {
     let path = paths.instance_file(&sanitize_id(instance_id));
     let raw = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str::<InstanceConfig>(&raw).ok()
+    serde_json::from_str::<InstanceConfig>(&raw)
+        .ok()
+        .map(InstanceConfig::normalize)
 }
 
 /// Creates the instance config if missing, or returns the existing one.
-pub fn ensure_instance(paths: &DataPaths, instance_id: &str, version_id: &str) -> Result<InstanceConfig> {
+pub fn ensure_instance(
+    paths: &DataPaths,
+    instance_id: &str,
+    version_id: &str,
+) -> Result<InstanceConfig> {
     let id = sanitize_id(instance_id);
     if let Some(existing) = load_instance(paths, &id) {
         if existing.version_id == version_id {
-            return Ok(existing);
+            return Ok(existing.normalize());
         }
     }
     let config = InstanceConfig {
@@ -108,6 +221,11 @@ pub fn ensure_instance(paths: &DataPaths, instance_id: &str, version_id: &str) -
         version_id: version_id.to_string(),
         created_at: now_unix(),
         last_played: None,
+        memory_min_mb: None,
+        memory_max_mb: None,
+        resolution: None,
+        graphics_backend: None,
+        extra_jvm_args: Vec::new(),
     };
     save_instance(paths, &config)?;
     std::fs::create_dir_all(paths.game_dir(&id)).at(paths.game_dir(&id))?;
@@ -129,6 +247,19 @@ pub fn mark_played(paths: &DataPaths, instance: &mut InstanceConfig) -> Result<(
     save_instance(paths, instance)
 }
 
+/// Deletes an instance folder (config, game directory and logs). Returns
+/// `false` when no such instance folder exists. Callers should make sure the
+/// game is not running.
+pub fn delete_instance(paths: &DataPaths, instance_id: &str) -> Result<bool> {
+    let id = sanitize_id(instance_id);
+    let dir = paths.instance_dir(&id);
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(&dir).at(&dir)?;
+    Ok(true)
+}
+
 /// All valid instance files under `instances/`.
 pub fn list_instances(paths: &DataPaths) -> Vec<InstanceConfig> {
     let mut instances: Vec<InstanceConfig> = Vec::new();
@@ -139,7 +270,7 @@ pub fn list_instances(paths: &DataPaths) -> Vec<InstanceConfig> {
         let path = entry.path().join("instance.json");
         if let Ok(raw) = std::fs::read_to_string(path) {
             if let Ok(config) = serde_json::from_str::<InstanceConfig>(&raw) {
-                instances.push(config);
+                instances.push(config.normalize());
             }
         }
     }
@@ -219,9 +350,99 @@ mod tests {
 
         let other = ensure_instance(&paths, "my instance/1", "1.20.4").unwrap();
         assert_eq!(other.id, "my_instance_1");
-        assert_eq!(load_instance(&paths, "my_instance_1").unwrap().version_id, "1.20.4");
+        assert_eq!(
+            load_instance(&paths, "my_instance_1").unwrap().version_id,
+            "1.20.4"
+        );
         assert_eq!(list_instances(&paths).len(), 2);
 
+        assert!(delete_instance(&paths, "my_instance_1").unwrap());
+        assert!(!delete_instance(&paths, "my_instance_1").unwrap());
+        assert_eq!(list_instances(&paths).len(), 1);
+
         let _ = std::fs::remove_dir_all(paths.root());
+    }
+
+    #[test]
+    fn resolution_is_normalized_and_clamped() {
+        assert_eq!(
+            Resolution {
+                width: 0,
+                height: 720
+            }
+            .normalized(),
+            None
+        );
+        assert_eq!(
+            Resolution {
+                width: 100,
+                height: 100
+            }
+            .normalized(),
+            Some(Resolution {
+                width: 320,
+                height: 240
+            })
+        );
+        assert_eq!(
+            Resolution {
+                width: 1920,
+                height: 1080
+            }
+            .normalized(),
+            Some(Resolution {
+                width: 1920,
+                height: 1080
+            })
+        );
+        let config = LauncherConfig {
+            resolution: Some(Resolution {
+                width: 1280,
+                height: 720,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.normalize().resolution,
+            Some(Resolution {
+                width: 1280,
+                height: 720
+            })
+        );
+    }
+
+    #[test]
+    fn instance_overrides_normalize_and_split_args() {
+        let instance = ensure_instance(&temp_paths("overrides"), "1.21.11", "1.21.11").unwrap();
+        let mut updated = instance.clone();
+        updated.memory_min_mb = Some(50);
+        updated.memory_max_mb = Some(64);
+        updated.resolution = Some(Resolution {
+            width: 0,
+            height: 720,
+        });
+        updated.graphics_backend = Some(" OPENGL ".into());
+        updated.extra_jvm_args = split_args("-XX:+UseG1GC -Dfoo=\"bar baz\" 'x y'  -Dz=1");
+        let saved = updated.normalize();
+        assert_eq!(saved.memory_min_mb, Some(128));
+        assert_eq!(saved.memory_max_mb, Some(128));
+        assert_eq!(saved.resolution, None);
+        assert_eq!(saved.graphics_backend.as_deref(), Some("opengl"));
+        assert_eq!(
+            saved.extra_jvm_args,
+            vec!["-XX:+UseG1GC", "-Dfoo=bar baz", "x y", "-Dz=1"]
+        );
+
+        let mut invalid = instance.clone();
+        invalid.graphics_backend = Some("metal".into());
+        assert_eq!(invalid.normalize().graphics_backend, None);
+
+        let mut defaulted = instance;
+        defaulted.graphics_backend = Some("default".into());
+        assert_eq!(defaulted.normalize().graphics_backend, None);
+
+        let _ = std::fs::remove_dir_all(
+            std::env::temp_dir().join(format!("clux-store-overrides-{}", std::process::id())),
+        );
     }
 }

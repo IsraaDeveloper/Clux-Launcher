@@ -5,7 +5,7 @@ use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::args::{build_game_args, build_jvm_args, LaunchOptions};
+use crate::args::{LaunchOptions, build_game_args, build_jvm_args};
 use crate::error::{CluxError, IoResultExt, Result};
 use crate::version::VersionJson;
 
@@ -21,7 +21,11 @@ pub struct LaunchSpec {
 
 impl LaunchSpec {
     /// Builds the command line from a version JSON and launch options.
-    pub fn new(java_exe: impl Into<PathBuf>, version: &VersionJson, options: &LaunchOptions) -> Self {
+    pub fn new(
+        java_exe: impl Into<PathBuf>,
+        version: &VersionJson,
+        options: &LaunchOptions,
+    ) -> Self {
         Self {
             java_exe: java_exe.into(),
             jvm_args: build_jvm_args(version, options),
@@ -40,6 +44,14 @@ impl LaunchSpec {
             .arg(&self.main_class)
             .args(&self.game_args)
             .current_dir(&self.game_dir);
+        #[cfg(windows)]
+        {
+            // Do not flash a console window when the GUI launcher spawns Java.
+            // CLI output is piped, so this only affects console ownership.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         command
     }
 
@@ -72,9 +84,12 @@ pub async fn run_and_wait(spec: &LaunchSpec, log_file: Option<&Path>) -> Result<
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = command
-        .spawn()
-        .map_err(|err| CluxError::Launch(format!("tidak bisa menjalankan {}: {err}", spec.java_exe.display())))?;
+    let mut child = command.spawn().map_err(|err| {
+        CluxError::Launch(format!(
+            "tidak bisa menjalankan {}: {err}",
+            spec.java_exe.display()
+        ))
+    })?;
 
     let mut log = match log_file {
         Some(path) => {

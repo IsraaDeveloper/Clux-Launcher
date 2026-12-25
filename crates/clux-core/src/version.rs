@@ -74,7 +74,11 @@ pub struct VersionJson {
 impl VersionJson {
     /// Java major bundled with Clux that should run this version.
     pub fn java_major(&self) -> u32 {
-        if let Some(required) = self.java_version.as_ref().and_then(|java| java.major_version) {
+        if let Some(required) = self
+            .java_version
+            .as_ref()
+            .and_then(|java| java.major_version)
+        {
             return map_java_major(required);
         }
         fallback_java_major(&self.id)
@@ -104,9 +108,13 @@ pub fn map_java_major(required: u32) -> u32 {
 pub fn fallback_java_major(version_id: &str) -> u32 {
     let trimmed = version_id.trim();
     let mut parts = trimmed.split(['.', '-', ' ']);
-    let first = parts.next().and_then(|part| part.parse::<u32>().ok());
-    let second = parts.next().and_then(|part| part.parse::<u32>().ok());
-    let third = parts.next().and_then(|part| part.parse::<u32>().ok());
+    let leading = |part: &str| -> Option<u32> {
+        let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        digits.parse::<u32>().ok()
+    };
+    let first = parts.next().and_then(leading);
+    let second = parts.next().and_then(leading);
+    let third = parts.next().and_then(leading);
 
     if let (Some(1), Some(minor)) = (first, second) {
         let patch = third.unwrap_or(0);
@@ -128,7 +136,10 @@ pub fn fallback_java_major(version_id: &str) -> u32 {
     }
     // Snapshots such as `24w14a` or `25w01a` encode the year first.
     if trimmed.len() >= 2 {
-        let year: String = trimmed.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        let year: String = trimmed
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
         if let Ok(year) = year.parse::<u32>() {
             if (22..=25).contains(&year) {
                 return 21;
@@ -139,6 +150,24 @@ pub fn fallback_java_major(version_id: &str) -> u32 {
         }
     }
     8
+}
+
+/// True for versions that accept `--graphicsBackend opengl|vulkan|default`.
+/// Mojang added the flag with the SDL3 renderer in the 26.2 line.
+pub fn supports_graphics_backend(version_id: &str) -> bool {
+    let head: String = version_id
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+        .collect();
+    let numbers: Vec<u32> = head
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u32>().ok())
+        .collect();
+    match numbers.as_slice() {
+        [major, minor, ..] => *major > 26 || (*major == 26 && *minor >= 2),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -314,8 +343,20 @@ mod tests {
         assert_eq!(fallback_java_major("1.16.5"), 8);
         assert_eq!(fallback_java_major("1.20.4"), 17);
         assert_eq!(fallback_java_major("1.20.5"), 21);
+        assert_eq!(fallback_java_major("1.20.5-pre1"), 21);
+        assert_eq!(fallback_java_major("1.20.4-pre1"), 17);
         assert_eq!(fallback_java_major("1.21.11"), 21);
         assert_eq!(fallback_java_major("26.1.2"), 25);
         assert_eq!(fallback_java_major("26.4.1"), 25);
+    }
+
+    #[test]
+    fn graphics_backend_starts_at_26_2() {
+        for id in ["26.2", "26.2.1", "26.4", "26.4.1", "26.4.1-rc-4", "27.1"] {
+            assert!(supports_graphics_backend(id), "{id}");
+        }
+        for id in ["26.1", "26.1.2", "26.1-snapshot-5", "1.21.11", "25w46a"] {
+            assert!(!supports_graphics_backend(id), "{id}");
+        }
     }
 }

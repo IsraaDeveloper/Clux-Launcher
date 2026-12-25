@@ -88,7 +88,8 @@ pub fn resolve_version_id(manifest: &VersionManifest, query: &str) -> Result<Str
         let prefix = prefix.trim_end_matches('.');
         if !prefix.is_empty() {
             let dotted = format!("{prefix}.");
-            let matches = |entry: &&ManifestVersion| entry.id == prefix || entry.id.starts_with(&dotted);
+            let matches =
+                |entry: &&ManifestVersion| entry.id == prefix || entry.id.starts_with(&dotted);
             if let Some(entry) = manifest
                 .versions
                 .iter()
@@ -139,15 +140,41 @@ pub async fn fetch_version_json(
 }
 
 /// Reads a previously downloaded version JSON from the data directory.
-pub fn load_version_json(paths: &DataPaths, version_id: &str) -> Result<crate::version::VersionJson> {
+pub fn load_version_json(
+    paths: &DataPaths,
+    version_id: &str,
+) -> Result<crate::version::VersionJson> {
     let path = paths.version_json(version_id);
     let raw = std::fs::read_to_string(&path).at(&path)?;
     Ok(serde_json::from_str(&raw)?)
 }
 
+/// Loads the manifest, preferring the on-disk cache unless `refresh` is true
+/// (or the cache is missing/invalid). A refresh still falls back to the cache
+/// when Mojang cannot be reached.
+pub async fn load_manifest(
+    client: &Client,
+    paths: &DataPaths,
+    refresh: bool,
+) -> Result<VersionManifest> {
+    if !refresh {
+        if let Ok(cached) = load_cached_manifest(paths) {
+            return Ok(cached);
+        }
+    }
+    fetch_manifest(client, paths).await
+}
+
 /// Checks whether a version JSON is already present for `version_id`.
 pub fn has_version_json(paths: &DataPaths, version_id: &str) -> bool {
     Path::new(&paths.version_json(version_id)).is_file()
+}
+
+/// True when both the version JSON and the client jar exist on disk. Used by
+/// the UI to show which versions are installed; the downloader still verifies
+/// every file before launching.
+pub fn version_is_installed(paths: &DataPaths, version_id: &str) -> bool {
+    has_version_json(paths, version_id) && paths.version_jar(version_id).is_file()
 }
 
 #[cfg(test)]

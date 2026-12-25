@@ -86,6 +86,17 @@ pub struct DownloadSummary {
 /// be cheap; heavy work should be handed off elsewhere.
 pub type ProgressFn = Arc<dyn Fn(DownloadProgress) + Send + Sync>;
 
+/// Cooperative cancellation callback: returning `true` aborts the download.
+pub type CancelFn = Arc<dyn Fn() -> bool + Send + Sync>;
+
+fn cancelled(cancel: Option<&CancelFn>) -> bool {
+    cancel.map(|cancel| cancel()).unwrap_or(false)
+}
+
+fn cancel_error() -> CluxError {
+    CluxError::Cancelled
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OutcomeKind {
     Downloaded,
@@ -141,11 +152,19 @@ fn temp_path(dest: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-async fn try_download(client: &Client, task: &DownloadTask, tmp: &Path) -> Result<u64> {
+async fn try_download(
+    client: &Client,
+    task: &DownloadTask,
+    tmp: &Path,
+    cancel: Option<&CancelFn>,
+) -> Result<u64> {
     let download_error = |message: String| CluxError::Download {
         url: task.url.clone(),
         message,
     };
+    if cancelled(cancel) {
+        return Err(cancel_error());
+    }
 
     let response = client
         .get(&task.url)
@@ -165,6 +184,11 @@ async fn try_download(client: &Client, task: &DownloadTask, tmp: &Path) -> Resul
     let mut bytes = 0u64;
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
+        if cancelled(cancel) {
+            drop(file);
+            let _ = tokio::fs::remove_file(tmp).await;
+            return Err(cancel_error());
+        }
         let chunk = chunk.map_err(|err| download_error(err.to_string()))?;
         hasher.update(&chunk);
         file.write_all(&chunk).await.at(tmp)?;
@@ -192,7 +216,14 @@ async fn try_download(client: &Client, task: &DownloadTask, tmp: &Path) -> Resul
     Ok(bytes)
 }
 
-async fn download_one(client: &Client, task: &DownloadTask) -> Result<Outcome> {
+async fn download_one(
+    client: &Client,
+    task: &DownloadTask,
+    cancel: Option<&CancelFn>,
+) -> Result<Outcome> {
+    if cancelled(cancel) {
+        return Err(cancel_error());
+    }
     if verify_file(&task.dest, task.sha1.as_deref(), task.size) {
         let bytes = std::fs::metadata(&task.dest)
             .map(|meta| meta.len())
@@ -210,8 +241,11 @@ async fn download_one(client: &Client, task: &DownloadTask) -> Result<Outcome> {
 
     let mut last_error: Option<CluxError> = None;
     for attempt in 1..=3u32 {
+        if cancelled(cancel) {
+            return Err(cancel_error());
+        }
         let _ = tokio::fs::remove_file(&tmp).await;
-        match try_download(client, task, &tmp).await {
+        match try_download(client, task, &tmp, cancel).await {
             Ok(bytes) => {
                 if tokio::fs::try_exists(&task.dest).await.unwrap_or(false) {
                     // Windows rename cannot replace an existing file.
@@ -225,6 +259,9 @@ async fn download_one(client: &Client, task: &DownloadTask) -> Result<Outcome> {
             }
             Err(error) => {
                 let _ = tokio::fs::remove_file(&tmp).await;
+                if matches!(error, CluxError::Cancelled) || cancelled(cancel) {
+                    return Err(cancel_error());
+                }
                 last_error = Some(error);
                 if attempt < 3 {
                     tokio::time::sleep(Duration::from_millis(250 * u64::from(attempt))).await;
@@ -250,7 +287,7 @@ pub async fn download_verified(
     label: &str,
 ) -> Result<bool> {
     let task = DownloadTask::new(url, dest, sha1, size, label);
-    let outcome = download_one(client, &task).await?;
+    let outcome = download_one(client, &task, None).await?;
     Ok(outcome.kind == OutcomeKind::Downloaded)
 }
 
@@ -263,7 +300,21 @@ pub async fn download_all(
     concurrency: usize,
     on_progress: ProgressFn,
 ) -> Result<DownloadSummary> {
+    download_all_cancellable(client, tasks, concurrency, on_progress, None).await
+}
+
+/// Like [`download_all`], with an optional cooperative cancellation callback.
+pub async fn download_all_cancellable(
+    client: &Client,
+    tasks: Vec<DownloadTask>,
+    concurrency: usize,
+    on_progress: ProgressFn,
+    cancel: Option<CancelFn>,
+) -> Result<DownloadSummary> {
     let started = Instant::now();
+    if cancelled(cancel.as_ref()) {
+        return Err(cancel_error());
+    }
 
     let mut seen = HashSet::new();
     let mut unique = Vec::with_capacity(tasks.len());
@@ -285,9 +336,10 @@ pub async fn download_all(
     let concurrency = concurrency.max(1);
     let mut stream = stream::iter(unique.into_iter().map(|task| {
         let client = client.clone();
+        let cancel = cancel.clone();
         async move {
             let label = task.label.clone();
-            let result = download_one(&client, &task).await;
+            let result = download_one(&client, &task, cancel.as_ref()).await;
             (task, label, result)
         }
     }))
@@ -297,6 +349,9 @@ pub async fn download_all(
     let mut bytes_downloaded = 0u64;
 
     while let Some((task, label, result)) = stream.next().await {
+        if cancelled(cancel.as_ref()) {
+            return Err(cancel_error());
+        }
         state.completed_files += 1;
         match result {
             Ok(outcome) => {
@@ -310,6 +365,9 @@ pub async fn download_all(
                 }
             }
             Err(error) => {
+                if matches!(error, CluxError::Cancelled) {
+                    return Err(cancel_error());
+                }
                 state.failed_files += 1;
                 errors.push(format!("{label}: {error}"));
             }
@@ -318,8 +376,16 @@ pub async fn download_all(
         on_progress(state.clone());
     }
 
+    if cancelled(cancel.as_ref()) {
+        return Err(cancel_error());
+    }
     if !errors.is_empty() {
-        let shown = errors.iter().take(3).cloned().collect::<Vec<_>>().join(" | ");
+        let shown = errors
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" | ");
         return Err(CluxError::Download {
             url: format!("{} file", errors.len()),
             message: shown,
@@ -376,7 +442,11 @@ mod tests {
             Some("aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"),
             None
         ));
-        assert!(!verify_file(&file, Some("0000000000000000000000000000000000000000"), None));
+        assert!(!verify_file(
+            &file,
+            Some("0000000000000000000000000000000000000000"),
+            None
+        ));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

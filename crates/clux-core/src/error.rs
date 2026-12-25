@@ -40,6 +40,9 @@ pub enum CluxError {
     #[error("unduhan gagal untuk {url}: {message}")]
     Download { url: String, message: String },
 
+    #[error("dihentikan oleh pengguna")]
+    Cancelled,
+
     #[error("gagal menjalankan Minecraft: {0}")]
     Launch(String),
 }

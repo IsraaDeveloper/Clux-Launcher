@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::account::Account;
-use crate::rules::{rules_allow, RuleContext};
+use crate::rules::{RuleContext, rules_allow};
 use crate::version::{Argument, VersionJson};
 use crate::{LAUNCHER_NAME, LAUNCHER_VERSION};
 
@@ -68,10 +68,7 @@ impl LaunchOptions {
         let account = &self.account;
         map.insert("auth_player_name".into(), account.username.clone());
         map.insert("version_name".into(), self.version_id.clone());
-        map.insert(
-            "game_directory".into(),
-            self.game_dir.display().to_string(),
-        );
+        map.insert("game_directory".into(), self.game_dir.display().to_string());
         map.insert("assets_root".into(), self.assets_dir.display().to_string());
         map.insert("assets_index_name".into(), self.asset_index_id.clone());
         map.insert("auth_uuid".into(), account.uuid.clone());
@@ -83,7 +80,10 @@ impl LaunchOptions {
         map.insert("clientid".into(), account.client_id.clone());
         map.insert("auth_xuid".into(), account.xuid.clone());
         map.insert("user_type".into(), account.user_type.clone());
-        map.insert("natives_directory".into(), self.natives_dir.display().to_string());
+        map.insert(
+            "natives_directory".into(),
+            self.natives_dir.display().to_string(),
+        );
         map.insert("launcher_name".into(), LAUNCHER_NAME.to_string());
         map.insert("launcher_version".into(), LAUNCHER_VERSION.to_string());
         map.insert(
@@ -110,10 +110,7 @@ fn placeholder_regex() -> &'static Regex {
 pub fn substitute(template: &str, values: &HashMap<String, String>) -> String {
     placeholder_regex()
         .replace_all(template, |captures: &regex::Captures| {
-            values
-                .get(&captures[1])
-                .cloned()
-                .unwrap_or_default()
+            values.get(&captures[1]).cloned().unwrap_or_default()
         })
         .into_owned()
 }
@@ -216,8 +213,14 @@ pub fn build_game_args(version: &VersionJson, options: &LaunchOptions) -> Vec<St
 }
 
 /// Convenience wrapper returning `(jvm_args, game_args)`.
-pub fn build_arguments(version: &VersionJson, options: &LaunchOptions) -> (Vec<String>, Vec<String>) {
-    (build_jvm_args(version, options), build_game_args(version, options))
+pub fn build_arguments(
+    version: &VersionJson,
+    options: &LaunchOptions,
+) -> (Vec<String>, Vec<String>) {
+    (
+        build_jvm_args(version, options),
+        build_game_args(version, options),
+    )
 }
 
 /// Replaces `${...}` in a single value. Exposed for callers that build extra
@@ -293,21 +296,35 @@ mod tests {
 
         assert_eq!(jvm[0], "-Xms512m");
         assert_eq!(jvm[1], "-Xmx2048m");
-        assert!(jvm.contains(&format!("-Djava.library.path={}", options.natives_dir.display())));
+        assert!(jvm.contains(&format!(
+            "-Djava.library.path={}",
+            options.natives_dir.display()
+        )));
         assert!(jvm.contains(&"-Dminecraft.launcher.brand=Clux Launcher".to_string()));
         assert!(jvm.contains(&format!("-Dminecraft.launcher.version={LAUNCHER_VERSION}")));
-        assert!(jvm.contains(&"-Dlog4j.configurationFile=D:\\Clux\\assets\\logging\\client-1.21.2.xml".to_string()));
+        assert!(jvm.contains(
+            &"-Dlog4j.configurationFile=D:\\Clux\\assets\\logging\\client-1.21.2.xml".to_string()
+        ));
         assert!(jvm.contains(&"-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump".to_string()));
         // macOS / x86-only arguments must be filtered out on Windows x64.
         assert!(!jvm.iter().any(|arg| arg == "-XstartOnFirstThread"));
         assert!(!jvm.iter().any(|arg| arg == "-Xss1M"));
         let cp = value_after(&jvm, "-cp");
-        assert_eq!(cp, r"D:\Clux\versions\1.21.11\1.21.11.jar;D:\Clux\libraries\org\lwjgl\lwjgl\3.3.3\lwjgl-3.3.3.jar");
-        assert_eq!(jvm.last().map(String::as_str), Some("-Dlog4j.configurationFile=D:\\Clux\\assets\\logging\\client-1.21.2.xml"));
+        assert_eq!(
+            cp,
+            r"D:\Clux\versions\1.21.11\1.21.11.jar;D:\Clux\libraries\org\lwjgl\lwjgl\3.3.3\lwjgl-3.3.3.jar"
+        );
+        assert_eq!(
+            jvm.last().map(String::as_str),
+            Some("-Dlog4j.configurationFile=D:\\Clux\\assets\\logging\\client-1.21.2.xml")
+        );
 
         assert_eq!(value_after(&game, "--username"), "Israa");
         assert_eq!(value_after(&game, "--version"), "1.21.11");
-        assert_eq!(value_after(&game, "--gameDir"), r"D:\Clux\instances\1.21.11\game");
+        assert_eq!(
+            value_after(&game, "--gameDir"),
+            r"D:\Clux\instances\1.21.11\game"
+        );
         assert_eq!(value_after(&game, "--assetsDir"), r"D:\Clux\assets");
         assert_eq!(value_after(&game, "--assetIndex"), "29");
         assert_eq!(value_after(&game, "--uuid"), options.account.uuid);
@@ -336,7 +353,12 @@ mod tests {
 
     #[test]
     fn older_versions_use_the_same_pipeline() {
-        for (id, java) in [("1.20.4", 17u32), ("1.21.4", 21), ("26.4.1", 25)] {
+        for (id, java) in [
+            ("1.20.4", 17u32),
+            ("1.21.4", 21),
+            ("26.1.2", 25),
+            ("26.4.1", 25),
+        ] {
             let version = fixture(id);
             assert_eq!(version.java_major(), java);
             let (jvm, game) = build_arguments(&version, &sample_options());
@@ -354,6 +376,39 @@ mod tests {
     }
 
     #[test]
+    fn version_26_4_uses_native_subfolders_and_passes_modern_jvm_flags() {
+        let version = fixture("26.4.1");
+        let mut options = sample_options();
+        options.extra_game_args = vec!["--graphicsBackend".to_string(), "opengl".to_string()];
+        let (jvm, game) = build_arguments(&version, &options);
+        let natives = options.natives_dir.display().to_string();
+        assert!(jvm.contains(&format!("-Djava.library.path={natives}/java")));
+        assert!(jvm.contains(&format!("-Djna.tmpdir={natives}/jna")));
+        assert!(jvm.contains(&format!(
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath={natives}/lwjgl"
+        )));
+        assert!(jvm.contains(&format!("-Dio.netty.native.workdir={natives}/netty")));
+        // Java 25 flag set from the 26.4 manifest arrives intact.
+        assert!(jvm.contains(&"--enable-native-access=ALL-UNNAMED".to_string()));
+        assert!(jvm.contains(&"-XX:StackShadowPages=32".to_string()));
+        assert!(!jvm.iter().any(|arg| arg == "-XstartOnFirstThread"));
+        assert_eq!(
+            game[game.len() - 2..].to_vec(),
+            vec!["--graphicsBackend".to_string(), "opengl".to_string()]
+        );
+        assert!(!game.contains(&"--quickPlaySingleplayer".to_string()));
+        for arg in jvm.iter().chain(game.iter()) {
+            assert!(!arg.contains("${"), "placeholder tersisa: {arg}");
+        }
+
+        // 26.1.2 (GLFW) keeps the flattened natives layout.
+        let version = fixture("26.1.2");
+        let (jvm, _) = build_arguments(&version, &options);
+        assert!(jvm.contains(&format!("-Djava.library.path={natives}")));
+        assert!(jvm.contains(&"--sun-misc-unsafe-memory-access=allow".to_string()));
+    }
+
+    #[test]
     fn legacy_version_without_arguments_block_still_builds() {
         let raw = r#"{
             "id": "1.8.9",
@@ -364,8 +419,14 @@ mod tests {
         let version: VersionJson = serde_json::from_str(raw).unwrap();
         let options = sample_options();
         let (jvm, game) = build_arguments(&version, &options);
-        assert!(jvm.contains(&format!("-Djava.library.path={}", options.natives_dir.display())));
-        assert!(jvm.windows(2).any(|pair| pair[0] == "-cp" && pair[1] == value_after(&jvm, "-cp")));
+        assert!(jvm.contains(&format!(
+            "-Djava.library.path={}",
+            options.natives_dir.display()
+        )));
+        assert!(
+            jvm.windows(2)
+                .any(|pair| pair[0] == "-cp" && pair[1] == value_after(&jvm, "-cp"))
+        );
         assert_eq!(value_after(&game, "--username"), "Israa");
         assert_eq!(value_after(&game, "--userType"), "legacy");
         assert!(game.iter().any(|arg| arg == "{}"));

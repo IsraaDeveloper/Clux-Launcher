@@ -295,6 +295,8 @@ pub struct Rule {
 pub enum RuleAction {
     Allow,
     Deny,
+    /// Legacy manifests (pre-1.13) use `"disallow"` as the opposite of `allow`.
+    Disallow,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]

@@ -233,6 +233,8 @@ pub async fn ensure_installed_with_hooks(
     // 3. Natives extraction (skipped when the marker matches the hash).
     hooks.report(InstallStage::Natives);
     let natives_dir = paths.natives_dir(&resolved.natives_hash);
+    let natives_extract_dir = resolved.natives_layout.extract_dir(&natives_dir);
+    let natives_subdirs = resolved.natives_layout.subdirs.clone();
     let natives_archives: Vec<NativeArchive> = resolved
         .native_libraries()
         .map(|library| NativeArchive {
@@ -244,7 +246,13 @@ pub async fn ensure_installed_with_hooks(
     let natives_hash = resolved.natives_hash.clone();
     let archives_for_task = natives_archives.clone();
     tokio::task::spawn_blocking(move || {
-        ensure_natives(&natives_target, &natives_hash, &archives_for_task)
+        ensure_natives(
+            &natives_target,
+            &natives_extract_dir,
+            &natives_subdirs,
+            &natives_hash,
+            &archives_for_task,
+        )
     })
     .await
     .map_err(|err| CluxError::Launch(format!("gagal mengekstrak natives: {err}")))??;
@@ -341,18 +349,46 @@ pub fn natives_ready(dir: &Path, hash: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Extracts all native archives into `dir` unless the marker already matches.
-pub fn ensure_natives(dir: &Path, hash: &str, archives: &[NativeArchive]) -> Result<()> {
+fn safe_subdir(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name.len() <= 32
+        && !name.contains(['/', '\\', ':'])
+}
+
+/// Extracts all native archives into `extract_dir` unless the marker in `dir`
+/// already matches `hash`.
+///
+/// `dir` is the `${natives_directory}` root. `extract_dir` is where JNI
+/// libraries must live (the root for older versions, `<root>/java` for 26.4+),
+/// and `subdirs` lists the referenced subfolders that must exist.
+pub fn ensure_natives(
+    dir: &Path,
+    extract_dir: &Path,
+    subdirs: &[String],
+    hash: &str,
+    archives: &[NativeArchive],
+) -> Result<()> {
     if natives_ready(dir, hash) {
         return Ok(());
     }
     if dir.exists() {
         std::fs::remove_dir_all(dir).at(dir)?;
     }
-    std::fs::create_dir_all(dir).at(dir)?;
+    std::fs::create_dir_all(extract_dir).at(extract_dir)?;
+    for sub in subdirs {
+        if !safe_subdir(sub) {
+            return Err(CluxError::Archive(format!(
+                "subfolder natives tidak aman: {sub}"
+            )));
+        }
+        let path = dir.join(sub);
+        std::fs::create_dir_all(&path).at(&path)?;
+    }
 
     for native in archives {
-        extract_archive(&native.archive, dir, &native.exclude)?;
+        extract_archive(&native.archive, extract_dir, &native.exclude)?;
     }
 
     let marker = dir.join(NATIVES_MARKER);
@@ -451,7 +487,7 @@ mod tests {
             exclude: Vec::new(),
         }];
 
-        ensure_natives(&dest, "hash-1", &archives).unwrap();
+        ensure_natives(&dest, &dest, &[], "hash-1", &archives).unwrap();
         assert!(natives_ready(&dest, "hash-1"));
         assert_eq!(std::fs::read(dest.join("lwjgl.dll")).unwrap(), b"dll-bytes");
         assert_eq!(std::fs::read(dest.join("glfw.dll")).unwrap(), b"glfw-bytes");
@@ -460,10 +496,67 @@ mod tests {
 
         // A stale marker/hash forces a clean re-extraction.
         std::fs::write(dest.join("lwjgl.dll"), b"old").unwrap();
-        ensure_natives(&dest, "hash-2", &archives).unwrap();
+        ensure_natives(&dest, &dest, &[], "hash-2", &archives).unwrap();
         assert!(natives_ready(&dest, "hash-2"));
         assert_eq!(std::fs::read(dest.join("lwjgl.dll")).unwrap(), b"dll-bytes");
         assert!(!natives_ready(&dest, "hash-1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_26_4_natives_into_java_subfolder_and_creates_work_dirs() {
+        let dir = temp_dir("natives-26");
+        let archive = dir.join("natives.jar");
+        write_zip(
+            &archive,
+            &[
+                ("lwjgl.dll", b"lwjgl"),
+                ("SDL3.dll", b"sdl3"),
+                ("META-INF/MANIFEST.MF", b"manifest"),
+            ],
+        );
+        let archives = vec![NativeArchive {
+            archive,
+            exclude: Vec::new(),
+        }];
+
+        let text = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/26.4.1.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let version: VersionJson = serde_json::from_str(&text).unwrap();
+        let resolved = resolve_version(&version, &RuleContext::windows_x64());
+        let root = dir.join("root");
+        let extract = resolved.natives_layout.extract_dir(&root);
+
+        ensure_natives(
+            &root,
+            &extract,
+            &resolved.natives_layout.subdirs,
+            &resolved.natives_hash,
+            &archives,
+        )
+        .unwrap();
+        assert!(natives_ready(&root, &resolved.natives_hash));
+        assert_eq!(std::fs::read(extract.join("lwjgl.dll")).unwrap(), b"lwjgl");
+        assert_eq!(std::fs::read(extract.join("SDL3.dll")).unwrap(), b"sdl3");
+        assert!(!root.join("lwjgl.dll").exists());
+        assert!(!root.join("META-INF").exists());
+        for sub in ["java", "jna", "lwjgl", "netty"] {
+            assert!(root.join(sub).is_dir(), "folder {sub} hilang");
+        }
+
+        // Unsafe folder names are rejected.
+        let bad = ensure_natives(
+            &root,
+            &extract,
+            &["../escape".to_string()],
+            "other",
+            &archives,
+        );
+        assert!(bad.is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

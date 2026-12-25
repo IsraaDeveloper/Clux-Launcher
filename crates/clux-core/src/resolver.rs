@@ -2,12 +2,13 @@
 //! files for the current rule context.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use sha1::{Digest, Sha1};
 
-use crate::rules::{rules_allow, RuleContext};
+use crate::rules::{RuleContext, rules_allow};
 use crate::version::{
-    Artifact, AssetIndexRef, Library, LoggingClient, VersionJson,
+    Argument, ArgumentValue, Artifact, AssetIndexRef, Library, LoggingClient, VersionJson,
 };
 
 /// Default Maven repository for libraries without an explicit URL.
@@ -42,6 +43,32 @@ pub struct ResolvedLogging {
     pub size: Option<u64>,
 }
 
+/// How a version expects its natives directory to be laid out.
+///
+/// Older versions point `-Djava.library.path` at `${natives_directory}` and
+/// load every DLL from the flattened root. 26.4+ splits the directory into
+/// subfolders (`java`, `jna`, `lwjgl`, `netty`); native DLLs must be extracted
+/// into `java/`, and the other folders are working directories for the runtime
+/// libraries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativesLayout {
+    /// Subfolder named by `-Djava.library.path=${natives_directory}/<sub>`.
+    pub java_subdir: Option<String>,
+    /// Every distinct `${natives_directory}/<sub>` folder referenced by the
+    /// JVM arguments, in order of first appearance.
+    pub subdirs: Vec<String>,
+}
+
+impl NativesLayout {
+    /// Directory that flattened native DLLs must be extracted into.
+    pub fn extract_dir(&self, natives_root: &Path) -> PathBuf {
+        match &self.java_subdir {
+            Some(sub) => natives_root.join(sub),
+            None => natives_root.to_path_buf(),
+        }
+    }
+}
+
 /// Everything needed from a version JSON for downloading and launching.
 #[derive(Debug, Clone)]
 pub struct ResolvedVersion {
@@ -56,6 +83,8 @@ pub struct ResolvedVersion {
     /// Asset index to download and read.
     pub asset_index: Option<AssetIndexRef>,
     pub logging: Option<ResolvedLogging>,
+    /// Natives folder structure required by the version's JVM arguments.
+    pub natives_layout: NativesLayout,
     /// Stable identifier for the natives folder of this version+context.
     pub natives_hash: String,
 }
@@ -82,7 +111,10 @@ pub fn maven_path(coordinates: &str) -> Option<String> {
     let group = parts.next()?.trim();
     let artifact = parts.next()?.trim();
     let version = parts.next()?.trim();
-    let classifier = parts.next().map(str::trim).filter(|value| !value.is_empty());
+    let classifier = parts
+        .next()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     if group.is_empty() || artifact.is_empty() || version.is_empty() {
         return None;
     }
@@ -138,8 +170,8 @@ pub fn resolve_version(version: &VersionJson, ctx: &RuleContext) -> ResolvedVers
             .as_ref()
             .and_then(|natives| natives.get(&ctx.os_name))
         {
-            let classifier = template
-                .replace("${arch}", if ctx.os_arch == "x86" { "32" } else { "64" });
+            let classifier =
+                template.replace("${arch}", if ctx.os_arch == "x86" { "32" } else { "64" });
             if let Some(artifact) = library
                 .downloads
                 .as_ref()
@@ -155,7 +187,10 @@ pub fn resolve_version(version: &VersionJson, ctx: &RuleContext) -> ResolvedVers
 
     let client = version.downloads.as_ref().and_then(|d| d.client.clone());
 
-    let asset_index = version.asset_index.clone().filter(|index| !index.url.is_empty());
+    let asset_index = version
+        .asset_index
+        .clone()
+        .filter(|index| !index.url.is_empty());
 
     let logging = version
         .logging
@@ -163,7 +198,8 @@ pub fn resolve_version(version: &VersionJson, ctx: &RuleContext) -> ResolvedVers
         .and_then(|logging| logging.client.as_ref())
         .and_then(resolve_logging);
 
-    let natives_hash = compute_natives_hash(&version.id, &libraries);
+    let natives_layout = natives_layout(version, ctx);
+    let natives_hash = compute_natives_hash(&version.id, &libraries, &natives_layout);
 
     ResolvedVersion {
         id: version.id.clone(),
@@ -174,8 +210,93 @@ pub fn resolve_version(version: &VersionJson, ctx: &RuleContext) -> ResolvedVers
         libraries,
         asset_index,
         logging,
+        natives_layout,
         natives_hash,
     }
+}
+
+/// JVM argument values that apply to `ctx`, in manifest order.
+fn jvm_argument_values<'a>(version: &'a VersionJson, ctx: &RuleContext) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let Some(arguments) = &version.arguments else {
+        return out;
+    };
+    for entry in &arguments.jvm {
+        match entry {
+            Argument::Plain(value) => out.push(value.as_str()),
+            Argument::Conditional { rules, value } => {
+                if !rules_allow(Some(rules), ctx) {
+                    continue;
+                }
+                match value {
+                    ArgumentValue::One(one) => out.push(one.as_str()),
+                    ArgumentValue::Many(many) => out.extend(many.iter().map(String::as_str)),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// First path segment after `${natives_directory}/` in `value`, if any.
+fn natives_subdir_from_placeholder(value: &str) -> Option<String> {
+    const PLACEHOLDER: &str = "${natives_directory}";
+    let mut rest = value;
+    while let Some(index) = rest.find(PLACEHOLDER) {
+        let after = &rest[index + PLACEHOLDER.len()..];
+        if let Some(tail) = after.strip_prefix('/').or_else(|| after.strip_prefix('\\')) {
+            let tail = tail.trim_start_matches(['/', '\\']);
+            if !tail.is_empty() {
+                let segment = tail.split(['/', '\\']).next().unwrap_or(tail);
+                if is_safe_subdir(segment) {
+                    return Some(segment.to_string());
+                }
+            }
+        }
+        if after.is_empty() {
+            break;
+        }
+        rest = after;
+    }
+    None
+}
+
+fn is_safe_subdir(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
+/// Derives the natives folder layout from the version's JVM arguments.
+///
+/// `-Djava.library.path=${natives_directory}/java` (26.4+) marks the folder
+/// where the JVM looks for JNI libraries; every `${natives_directory}/<sub>`
+/// reference is collected so the installer can create those folders.
+pub fn natives_layout(version: &VersionJson, ctx: &RuleContext) -> NativesLayout {
+    let mut layout = NativesLayout::default();
+    for value in jvm_argument_values(version, ctx) {
+        if let Some(path) = value.strip_prefix("-Djava.library.path=") {
+            if layout.java_subdir.is_none() {
+                if let Some(sub) = natives_subdir_from_placeholder(path) {
+                    layout.java_subdir = Some(sub.clone());
+                    if !layout.subdirs.contains(&sub) {
+                        layout.subdirs.push(sub);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(sub) = natives_subdir_from_placeholder(value) {
+            if !layout.subdirs.contains(&sub) {
+                layout.subdirs.push(sub);
+            }
+        }
+    }
+    layout
 }
 
 /// Classifier part of a Maven coordinate, if any.
@@ -186,7 +307,11 @@ pub fn maven_classifier(coordinates: &str) -> Option<&str> {
     let _artifact = parts.next()?;
     let _version = parts.next()?;
     let classifier = parts.next()?;
-    if classifier.is_empty() { None } else { Some(classifier) }
+    if classifier.is_empty() {
+        None
+    } else {
+        Some(classifier)
+    }
 }
 
 /// Whether a `natives-*` classifier targets the given architecture.
@@ -228,7 +353,10 @@ fn resolve_artifact(
         artifact.url.clone()
     };
     let is_native = maven_classifier(&library.name)
-        .map(|classifier| classifier.starts_with("natives-") && native_classifier_matches_arch(classifier, &ctx.os_arch))
+        .map(|classifier| {
+            classifier.starts_with("natives-")
+                && native_classifier_matches_arch(classifier, &ctx.os_arch)
+        })
         .unwrap_or(false);
     Some(ResolvedLibrary {
         name: library.name.clone(),
@@ -263,7 +391,8 @@ fn resolve_native_artifact(
             if parts.len() < 3 {
                 return None;
             }
-            let mut with_classifier = format!("{}:{}:{}:{}", parts[0], parts[1], parts[2], classifier);
+            let mut with_classifier =
+                format!("{}:{}:{}:{}", parts[0], parts[1], parts[2], classifier);
             if let Some(ext) = base.split_once('@').map(|(_, ext)| ext) {
                 with_classifier.push('@');
                 with_classifier.push_str(ext);
@@ -317,9 +446,19 @@ fn resolve_logging(client: &LoggingClient) -> Option<ResolvedLogging> {
 
 /// Deterministic hash of the version id and its native archives. The natives
 /// directory is keyed by this so different versions never mix DLLs.
-fn compute_natives_hash(version_id: &str, libraries: &[ResolvedLibrary]) -> String {
+fn compute_natives_hash(
+    version_id: &str,
+    libraries: &[ResolvedLibrary],
+    layout: &NativesLayout,
+) -> String {
     let mut hasher = Sha1::new();
     hasher.update(version_id.as_bytes());
+    hasher.update(b"\nlayout:");
+    hasher.update(layout.java_subdir.as_deref().unwrap_or("").as_bytes());
+    for sub in &layout.subdirs {
+        hasher.update(b"\0");
+        hasher.update(sub.as_bytes());
+    }
     for library in libraries {
         if library.is_native {
             hasher.update(b"\n");
@@ -339,7 +478,10 @@ mod tests {
     use super::*;
 
     fn assert_windows_native_set(resolved: &ResolvedVersion) {
-        let natives: Vec<&str> = resolved.native_libraries().map(|l| l.name.as_str()).collect();
+        let natives: Vec<&str> = resolved
+            .native_libraries()
+            .map(|l| l.name.as_str())
+            .collect();
         assert!(!natives.is_empty(), "harus ada native library");
         for name in &natives {
             assert!(
@@ -385,9 +527,18 @@ mod tests {
     #[test]
     fn arch_filter_accepts_only_matching_natives() {
         assert!(native_classifier_matches_arch("natives-windows", "x86_64"));
-        assert!(!native_classifier_matches_arch("natives-windows-arm64", "x86_64"));
-        assert!(!native_classifier_matches_arch("natives-windows-x86", "x86_64"));
-        assert!(native_classifier_matches_arch("natives-windows-arm64", "arm64"));
+        assert!(!native_classifier_matches_arch(
+            "natives-windows-arm64",
+            "x86_64"
+        ));
+        assert!(!native_classifier_matches_arch(
+            "natives-windows-x86",
+            "x86_64"
+        ));
+        assert!(native_classifier_matches_arch(
+            "natives-windows-arm64",
+            "arm64"
+        ));
         assert!(!native_classifier_matches_arch("natives-windows", "arm64"));
         assert!(native_classifier_matches_arch("natives-linux", "x86_64"));
         assert!(native_classifier_matches_arch("some-classifier", "x86_64"));
@@ -399,6 +550,7 @@ mod tests {
             ("1.20.4.json", 17u32),
             ("1.21.4.json", 21),
             ("1.21.11.json", 21),
+            ("26.1.2.json", 25),
             ("26.4.1.json", 25),
         ] {
             let path = format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), file);
@@ -413,8 +565,24 @@ mod tests {
             assert!(resolved.logging.is_some(), "{file}");
             assert_windows_native_set(&resolved);
 
+            if file == "26.4.1.json" {
+                assert_eq!(resolved.natives_layout.java_subdir.as_deref(), Some("java"));
+                assert_eq!(
+                    resolved.natives_layout.subdirs,
+                    vec!["java", "jna", "lwjgl", "netty"]
+                );
+            } else {
+                assert_eq!(resolved.natives_layout.java_subdir, None, "{file}");
+                assert!(resolved.natives_layout.subdirs.is_empty(), "{file}");
+            }
+
             for library in &resolved.libraries {
-                assert!(library.url.starts_with("https://"), "{}: {}", library.name, library.url);
+                assert!(
+                    library.url.starts_with("https://"),
+                    "{}: {}",
+                    library.name,
+                    library.url
+                );
                 assert!(library.relative_path.ends_with(".jar"), "{}", library.name);
                 assert!(library.sha1.is_some(), "sha1 hilang untuk {}", library.name);
                 assert!(library.size.is_some(), "size hilang untuk {}", library.name);
@@ -454,6 +622,31 @@ mod tests {
     }
 
     #[test]
+    fn natives_layout_ignores_arguments_for_other_operating_systems() {
+        let raw = r#"{
+            "id": "26.4.2",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "arguments": {
+                "jvm": [
+                    {"rules": [{"action": "allow", "os": {"name": "osx"}}], "value": ["-Djava.library.path=${natives_directory}/macos-only", "-Dfoo=${natives_directory}/bar"]},
+                    "-Djava.library.path=${natives_directory}/java",
+                    "--enable-native-access=ALL-UNNAMED",
+                    "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}/lwjgl"
+                ],
+                "game": []
+            }
+        }"#;
+        let version: VersionJson = serde_json::from_str(raw).unwrap();
+        let layout = natives_layout(&version, &RuleContext::windows_x64());
+        assert_eq!(layout.java_subdir.as_deref(), Some("java"));
+        assert_eq!(layout.subdirs, vec!["java", "lwjgl"]);
+        let root = PathBuf::from(r"D:\Clux\natives\abc");
+        assert_eq!(layout.extract_dir(&root), root.join("java"));
+        assert_eq!(NativesLayout::default().extract_dir(&root), root);
+    }
+
+    #[test]
     fn legacy_natives_classifier_is_extracted_not_put_on_classpath() {
         let raw = r#"{
             "id": "1.8.9",
@@ -480,6 +673,9 @@ mod tests {
         let native = resolved.native_libraries().next().unwrap();
         assert_eq!(native.url, "https://example.invalid/b.jar");
         assert_eq!(native.extract_exclude, vec!["META-INF/".to_string()]);
-        assert_eq!(native.name, "org.lwjgl.lwjgl:lwjgl-platform:2.9.4:natives-windows-64");
+        assert_eq!(
+            native.name,
+            "org.lwjgl.lwjgl:lwjgl-platform:2.9.4:natives-windows-64"
+        );
     }
 }

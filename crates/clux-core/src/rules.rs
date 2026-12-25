@@ -79,7 +79,7 @@ pub fn rules_allow(rules: Option<&[Rule]>, ctx: &RuleContext) -> bool {
     let mut allowed = false;
     for rule in rules {
         if rule_matches(rule, ctx) {
-            allowed = matches!(rule.action, RuleAction::Allow);
+            allowed = !matches!(rule.action, RuleAction::Deny | RuleAction::Disallow);
         }
     }
     allowed
@@ -174,6 +174,16 @@ mod tests {
             }),
             features: None,
         }
+    }
+
+    #[test]
+    fn legacy_rules_accept_disallow_as_deny() {
+        let raw = r#"[{"action": "allow"}, {"action": "disallow", "os": {"name": "osx"}}]"#;
+        let rules: Vec<Rule> = serde_json::from_str(raw).unwrap();
+        assert!(rules_allow(Some(&rules), &RuleContext::windows_x64()));
+        let raw = r#"[{"action": "allow", "os": {"name": "windows"}}, {"action": "disallow", "os": {"name": "windows"}}]"#;
+        let rules: Vec<Rule> = serde_json::from_str(raw).unwrap();
+        assert!(!rules_allow(Some(&rules), &RuleContext::windows_x64()));
     }
 
     #[test]

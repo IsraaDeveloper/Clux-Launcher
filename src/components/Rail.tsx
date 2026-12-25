@@ -13,12 +13,14 @@ interface RailProps {
   available: number;
   total: number;
   loading: boolean;
+  runningCount: number;
   onNavigate: (page: PageId) => void;
 }
 
-export function Rail({ page, username, available, total, loading, onNavigate }: RailProps) {
+export function Rail({ page, username, available, total, loading, runningCount, onNavigate }: RailProps) {
   const effectiveTotal = total || 4;
   const ready = !loading && total > 0 && available === total;
+  const activeNav: PageId = page === "instance" ? "home" : page;
 
   return (
     <aside className="rail" aria-label="Bilah samping">
@@ -37,7 +39,7 @@ export function Rail({ page, username, available, total, loading, onNavigate }: 
             key={item.id}
             type="button"
             className="nav-item"
-            aria-current={page === item.id ? "page" : undefined}
+            aria-current={activeNav === item.id ? "page" : undefined}
             onClick={() => onNavigate(item.id)}
           >
             {item.label}
@@ -51,10 +53,18 @@ export function Rail({ page, username, available, total, loading, onNavigate }: 
         <p className="rail__profile-name" title={username}>
           {username}
         </p>
-        <p className="rail__status">
-          <span className={`dot${loading ? "" : ready ? " dot--on" : " dot--off"}`} aria-hidden="true" />
-          {loading ? "Memeriksa runtime" : `${available}/${effectiveTotal} runtime siap`}
-        </p>
+        {runningCount > 0 ? (
+          <p className="rail__status rail__status--playing">
+            <span className="dot dot--on" aria-hidden="true" />
+            Sedang bermain
+            {runningCount > 1 ? ` · ${runningCount}` : ""}
+          </p>
+        ) : (
+          <p className="rail__status">
+            <span className={`dot${loading ? "" : ready ? " dot--on" : " dot--off"}`} aria-hidden="true" />
+            {loading ? "Memeriksa runtime" : `${available}/${effectiveTotal} runtime siap`}
+          </p>
+        )}
       </div>
     </aside>
   );

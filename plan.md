@@ -213,6 +213,12 @@ clux-experiment/  (= repo Clux-Launcher)
 8. **Spawn** proses terpisah; stdout/stderr (XML log4j) diubah menjadi baris `[thread/LEVEL]: pesan`, dialirkan live ke UI (`game-log`) dan ditulis ke `instances/<id>/logs/launch.log`; status bermain/keluar (`game-started`, `game-exit`) dikirim lewat event. Log mentah Minecraft tetap di `game/logs/latest.log`.
 9. **Selesai/crash** → exit code + ringkasan baris error/fatal terakhir + tombol salin ringkasan; Stop pengguna (`taskkill /T /F`) ditandai "dihentikan", bukan crash.
 
+Catatan quirk yang ditangani:
+- **Natives 26.4+:** argumen JVM memakai `${natives_directory}/java`, `/jna`, `/lwjgl`, `/netty`. `clux-core` membaca `-Djava.library.path` dan referensi `${natives_directory}/<sub>` (aturan OS ikut dievaluasi), mengekstrak DLL ke subfolder `java/` (atau akar untuk versi lama), membuat folder kerja, dan menulis penanda `.clux-natives` di akar. Nama subfolder divalidasi agar tidak keluar dari folder natives.
+- **Flag Java 25:** seluruh entri `arguments.jvm` yang lolos aturan diteruskan apa adanya; placeholder diganti; logging config ditambahkan di akhir argumen JVM manifes.
+- **Renderer 26.2+:** instance menyimpan `graphicsBackend` (`opengl`/`vulkan`/kosong = bawaan versi); backend menambahkan `--graphicsBackend <nilai>` di akhir argumen game hanya bila versi mendukung.
+- **Legacy ≤1.12:** aturan `"action": "disallow"` diperlakukan sebagai `deny`; `minecraftArguments` string dan classifier natives lama (`natives-windows-64` di `downloads.classifiers`) sudah didukung.
+
 ---
 
 ## 6. Runtime Build-in
@@ -280,11 +286,16 @@ Repo saat ini hanya berisi `LICENSE`; Fase 0 dimulai dengan clone ke folder kerj
 - **Selesai bila:** dari UI: buat instance 1.21.x → unduh → Mainkan → masuk world baru → keluar → lihat log. ✅ Diverifikasi di jendela Tauri nyata: buat instance `1.21.11` dari halaman Versi → Mainkan (tahap metadata/files/natives/assets, 4.593 file dipakai ulang) → main menu → Singleplayer → New World → keluar → banner "Minecraft ditutup" + log tampil. Unduh penuh `1.20.4` dari UI (3.843 file, 710 MB, ±87 dtk) → Mainkan dengan Java 17 → Hentikan (banner "Minecraft dihentikan", proses Java berhenti). Ringkasan crash diuji dengan argumen JVM salah (kode 1 + `Error: A fatal exception has occurred...`), pembatalan unduhan `26.4.1` dan pelepasan reservasi diuji, selector renderer 26.4.1 + hapus instance diuji. Push.
 
 ### Fase 3 — Semua runtime & versi fokus (termasuk 26.4.x)
-- [ ] Verifikasi 1.20.4 (Java 17), 1.21.11 (Java 21), 26.1.x (Java 25, GLFW), 26.4.1 (Java 25, SDL3; Vulkan default + fallback `--graphicsBackend opengl`).
-- [x] Selector renderer di halaman Instance untuk 26.2+ (selesai di Fase 2: Bawaan versi/OpenGL/Vulkan → `--graphicsBackend`; UI & penyimpanan instance 26.4.1 sudah diverifikasi; peluncuran Vulkan/OpenGL 26.4.1 diuji di fase ini).
-- [ ] Penanganan quirk version JSON per kelompok (flag JVM baru, `default-user-jvm`, path natives).
-- [ ] (Opsional cepat) uji satu versi legacy 1.8.9/1.12.2 dengan Java 8 built-in → tandai status dukungan di UI.
-- **Selesai bila:** keempat perwakilan versi fokus masuk main menu dan world baru dari aplikasi. Push.
+- [x] Verifikasi 1.20.4 (Java 17), 1.21.11 (Java 21), 26.1.x (Java 25, GLFW), 26.4.1 (Java 25, SDL3; Vulkan default + fallback `--graphicsBackend opengl`).
+- [x] Selector renderer di halaman Instance untuk 26.2+ (Bawaan versi/OpenGL/Vulkan → `--graphicsBackend`; hanya tampil untuk 26.2+, tersimpan di `instance.json`).
+- [x] Penanganan quirk version JSON per kelompok: flag JVM baru Java 25 diteruskan apa adanya (`--enable-native-access=ALL-UNNAMED`, `--sun-misc-unsafe-memory-access=allow`, `-XX:StackShadowPages=32`, `-XX:+UnlockDiagnosticVMOptions`, `-XX:-UseBASE64Intrinsics`); aturan `osx`/`x86` disaring; aturan legacy `"disallow"` (1.12.2) didukung; layout natives 26.4+ (`-Djava.library.path=${natives_directory}/java`, `jna`, `lwjgl`, `netty`) diturunkan dari argumen JVM lalu DLL diekstrak ke subfolder `java/` dan folder kerja dibuat; versi lama tetap datar di akar folder natives. Hash folder natives kini mencakup layout sehingga folder lama otomatis tidak dipakai ulang.
+- [x] (Opsional) verifikasi legacy 1.12.2 dengan Java 8 built-in (LWJGL 2.9.4) → main menu tampil; badge "Lama" di UI.
+- **Selesai bila:** keempat perwakilan versi fokus masuk main menu dan world baru dari aplikasi. ✅ Diverifikasi di jendela Tauri nyata (semua lewat tombol **Mainkan** di halaman Instance, masing-masing membuat dunia "New World", keluar, log + banner "Minecraft ditutup" tampil):
+  - `1.20.4` — Java 17, LWJGL 3.3.2; masuk world.
+  - `1.21.11` — Java 21; masuk world (diverifikasi ulang setelah perubahan layout natives, main menu terbuka).
+  - `26.1.2` — Java 25, LWJGL 3.4.1+2 (GLFW/OpenGL); dibuat ulang dari halaman Versi, masuk world.
+  - `26.4.1` — Java 25, LWJGL 3.4.3+4 (SDL 3.4.14); default mencoba Vulkan lalu fallback otomatis ke OpenGL karena GPU uji (AMD Radeon virtual) tidak mendukung Vulkan 1.2; masuk world. Dengan renderer instance = OpenGL, argumen `--graphicsBackend opengl` muncul di perintah peluncuran dan backend OpenGL dipakai tanpa percobaan Vulkan (main menu terverifikasi).
+  - Catatan: 26.4.1 sebelum perbaikan gagal dengan `UnsatisfiedLinkError: Failed to locate library: lwjgl.dll` karena DLL berada di akar `natives/<hash>/` sedangkan `java.library.path` menunjuk `natives/<hash>/java`; setelah perbaikan layout, main menu dan world berjalan. Tes: `clux-core` 43 lulus (termasuk fixture 26.1.2, layout natives 26.4, aturan `disallow`), `src-tauri` 8 lulus. Push.
 
 ### Fase 4 — Polish & rilis
 - [ ] Penyempurnaan tipografi/motion/empty states/aksesibilitas (fokus keyboard, kontras, reduced-motion).

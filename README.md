@@ -11,8 +11,8 @@ Minecraft: Java Edition launcher untuk Windows — dibangun dari nol dengan **Ta
 | 0 | Fondasi repo, Tauri + React, shell UI, runtime built-in (Java 8/17/21/25), status runtime | ✅ Selesai |
 | 1 | Core Rust: manifest Mojang, resolver, downloader SHA-1, argumen launch, CLI headless → main menu 1.21.x | ✅ Selesai |
 | 2 | UI fungsional: katalog versi nyata, instance, unduh, Mainkan, stop, log, ringkasan crash, pengaturan | ✅ Selesai |
-| 3 | Semua runtime & versi fokus (1.20.4, 1.21.11, 26.1.x, 26.4.1) | ⬜ Berikutnya |
-| 4 | Polish & installer NSIS `0.1.0` | ⬜ |
+| 3 | Semua runtime & versi fokus (1.20.4, 1.21.11, 26.1.2, 26.4.1) + legacy 1.12.2 | ✅ Selesai |
+| 4 | Polish & installer NSIS `0.1.0` | ⬜ Berikutnya |
 
 Rencana lengkap ada di [`plan.md`](plan.md).
 
@@ -27,7 +27,8 @@ Rencana lengkap ada di [`plan.md`](plan.md).
 - **Log live & crash** — output Minecraft tampil langsung di halaman Instance, ringkasan crash (kode keluar + baris error terakhir) dengan tombol salin ringkasan.
 - **Pengaturan** — nama offline, RAM minimum/maksimum global, resolusi bawaan, status runtime built-in + lokasi data (buka folder), serta **Tentang** (lisensi & komponen).
 - Backend Tauri: 18 command (`get_runtime_status`, `get_app_info`, `get_settings`, `save_settings`, `fetch_versions`, `install_version`, `cancel_install`, `list_instances`, `get_instance`, `get_running_games`, `create_instance`, `update_instance`, `delete_instance`, `open_instance_folder`, `open_data_folder`, `get_instance_logs`, `launch_instance`, `stop_instance`) dan event `install-stage`, `install-progress`, `install-finished`, `game-started`, `game-log`, `game-exit`, `instances-changed`.
-- **Mesin peluncuran Rust** (`crates/clux-core`): manifest & cache, rule evaluator Windows, resolusi library + natives x64, unduhan paralel dengan verifikasi SHA-1 dan pemakaian ulang file valid, ekstraksi natives, aset, argumen JVM/game, akun offline, peluncuran proses, hook progres/tahap/pembatalan.
+- **Mesin peluncuran Rust** (`crates/clux-core`): manifest & cache, rule evaluator Windows (termasuk aturan legacy `disallow`), resolusi library + natives x64, unduhan paralel dengan verifikasi SHA-1 dan pemakaian ulang file valid, ekstraksi natives, aset, argumen JVM/game, akun offline, peluncuran proses, hook progres/tahap/pembatalan.
+- **Kompatibilitas versi fokus** — 1.20.4 (Java 17), 1.21.x (Java 21), 26.1.x (Java 25, GLFW) dan 26.2–26.4.x (Java 25, SDL3, Vulkan default + fallback OpenGL) sudah diverifikasi masuk dunia baru; layout natives 26.4+ (`natives/<hash>/java`, `jna`, `lwjgl`, `netty`) diturunkan otomatis dari argumen JVM manifes. Versi legacy seperti 1.12.2 berjalan dengan Java 8 built-in dan ditandai "Lama" di katalog.
 - **CLI headless** (`crates/clux-cli`): daftar versi, pasang versi, dan jalankan Minecraft langsung dari terminal.
 
 ### Cara pakai singkat
@@ -103,10 +104,10 @@ Script akan:
 
 | Java | Dipakai untuk versi Minecraft |
 |---|---|
-| 8 | ≤ 1.16.5 (legacy) |
+| 8 | ≤ 1.16.5 (legacy; 1.12.2 terverifikasi) |
 | 17 | 1.17 – 1.20.4 |
 | 21 | 1.20.5 – 1.21.11 |
-| 25 | 26.x (termasuk 26.4.1) |
+| 25 | 26.x (termasuk 26.1.2, 26.4.1) |
 
 Opsi: `-Force` untuk pasang ulang, `-Majors 21,25` untuk sebagian saja.
 
@@ -155,7 +156,7 @@ clux-experiment/
 │  └─ resources/runtimes/   # JRE built-in (gitignored, diisi script)
 ├─ crates/                  # Workspace Rust mesin peluncur
 │  ├─ clux-core/            # library: manifest, rules, resolver, download, args, runtime, install, launch
-│  ├─ clux-core/tests/      # unit test + fixture version JSON Mojang (1.20.4, 1.21.4, 1.21.11, 26.4.1)
+│  ├─ clux-core/tests/      # unit test + fixture version JSON Mojang (1.20.4, 1.21.4, 1.21.11, 26.1.2, 26.4.1)
 │  └─ clux-cli/             # CLI: clux versions | install | launch
 ├─ scripts/                 # setup-runtimes.ps1, dev.ps1, build.ps1
 ├─ plan.md                  # Rencana proyek lengkap

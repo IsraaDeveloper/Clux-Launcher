@@ -1,13 +1,13 @@
 # Clux Launcher — Rencana Proyek (Windows · Tauri)
 
 Minecraft: Java Edition launcher untuk **Windows**, dibangun dari nol dengan **Tauri 2**.
-Dokumen ini menggantikan rencana-rencana sebelumnya. Belum ada kode yang ditulis.
+Dokumen ini menggantikan rencana-rencana sebelumnya. Fase 0 sudah dieksekusi; kode ada di repositori ini.
 
 - **Nama aplikasi:** Clux Launcher
 - **Package / identifier:** `com.israadev.cluxlauncher`
 - **Target:** Windows 10/11 64-bit (x64)
-- **Repo:** https://github.com/IsraaDeveloper/Clux-Launcher (branch `main`, lisensi GPLv3, isi saat ini hanya `LICENSE`)
-- **Status:** semua keputusan sudah final ([Bagian 12](#12-keputusan-final)); menunggu aba-aba untuk mulai Fase 0
+- **Repo:** https://github.com/IsraaDeveloper/Clux-Launcher (branch `main`, lisensi GPLv3)
+- **Status:** Fase 0 selesai — shell "Editorial Ink" + runtime Temurin 8/17/21/25 built-in terdeteksi; menunggu aba-aba untuk Fase 1 ([Bagian 12](#12-keputusan-final))
 - **Terakhir diperbarui:** 2026-12-25
 
 ---
@@ -257,12 +257,12 @@ clux-experiment/  (= repo Clux-Launcher)
 Repo saat ini hanya berisi `LICENSE`; Fase 0 dimulai dengan clone ke folder kerja. Konvensi commit: Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `style:`), satu push setiap satu item fitur selesai. **Tidak pernah commit** `node_modules/`, `target/`, `dist/`, `src-tauri/resources/runtimes/`, file zip/JRE, token, atau log.
 
 ### Fase 0 — Fondasi repo, Tauri, desain dasar, runtime built-in
-- [ ] Clone repo ke folder kerja; `.gitignore`; `plan.md` + `README.md`.
-- [ ] Scaffold Tauri 2 + React + TypeScript + Vite (manual/`create-tauri-app`), identifier `com.israadev.cluxlauncher`, nama jendela "Clux Launcher".
-- [ ] Design tokens, font woff2 lokal (Instrument Serif, Inter Tight, JetBrains Mono), shell UI: rail navigasi + title bar kustom + halaman kosong.
-- [ ] `scripts/setup-runtimes.ps1` → unduh & ekstrak JRE 8/17/21/25 ke `resources/runtimes/`.
-- [ ] Command `get_runtime_status` + tampilan status runtime di UI.
-- [ ] `npm.cmd run tauri dev` membuka jendela Clux Launcher.
+- [x] Clone repo ke folder kerja; `.gitignore`; `plan.md` + `README.md`.
+- [x] Scaffold Tauri 2 + React + TypeScript + Vite (manual/`create-tauri-app`), identifier `com.israadev.cluxlauncher`, nama jendela "Clux Launcher".
+- [x] Design tokens, font woff2 lokal (Instrument Serif, Inter Tight, JetBrains Mono), shell UI: rail navigasi + title bar kustom + halaman kosong.
+- [x] `scripts/setup-runtimes.ps1` → unduh & ekstrak JRE 8/17/21/25 ke `resources/runtimes/`.
+- [x] Command `get_runtime_status` + tampilan status runtime di UI.
+- [x] `npm.cmd run tauri dev` membuka jendela Clux Launcher.
 - **Selesai bila:** aplikasi tampil dengan shell desain baru & keempat runtime terdeteksi. Push.
 
 ### Fase 1 — Core Rust + peluncuran vanilla headless

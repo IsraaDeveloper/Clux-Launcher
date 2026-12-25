@@ -1,4 +1,4 @@
-/* Clux Launcher — design tokens: "Editorial Ink" */
+/* Clux Launcher — design tokens (flat, dark, no decorative effects) */
 
 :root {
   /* Surfaces */
@@ -6,19 +6,18 @@
   --ink-2: #131315;
   --ink-3: #1a1a1d;
 
-  /* Ink on paper */
+  /* Text */
   --paper: #f2efe6;
   --paper-dim: rgba(242, 239, 230, 0.72);
   --muted: #8c887e;
 
   /* Lines */
-  --line: rgba(242, 239, 230, 0.12);
-  --line-strong: rgba(242, 239, 230, 0.26);
+  --line: rgba(242, 239, 230, 0.1);
+  --line-strong: rgba(242, 239, 230, 0.22);
 
   /* Accent — Vermillion */
   --accent: #f54927;
   --accent-hover: #ff6a4a;
-  --accent-soft: rgba(245, 73, 39, 0.14);
   --on-accent: #140503;
 
   /* Feedback */
@@ -30,9 +29,8 @@
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 
   /* Metrics */
-  --titlebar-h: 40px;
-  --rail-w: 232px;
+  --titlebar-h: 36px;
+  --rail-w: 216px;
   --radius: 2px;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --speed: 160ms;
+  --speed: 120ms;
 }

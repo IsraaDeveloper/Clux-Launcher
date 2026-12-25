@@ -2,12 +2,11 @@ import { useState } from "react";
 
 interface OnboardingProps {
   onDone: (name: string) => void;
-  version?: string;
 }
 
-const USERNAME_PATTERN = /^[A-Za-z0-9_]{1,16}$/;
+const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/;
 
-export function Onboarding({ onDone, version = "0.1.0" }: OnboardingProps) {
+export function Onboarding({ onDone }: OnboardingProps) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -15,7 +14,7 @@ export function Onboarding({ onDone, version = "0.1.0" }: OnboardingProps) {
     event.preventDefault();
     const candidate = name.trim();
     if (!USERNAME_PATTERN.test(candidate)) {
-      setError("Nama harus 1–16 karakter dan hanya boleh berisi huruf, angka, atau garis bawah.");
+      setError("Nama harus 3–16 karakter dan hanya boleh berisi huruf, angka, atau garis bawah.");
       return;
     }
     setError(null);
@@ -24,34 +23,21 @@ export function Onboarding({ onDone, version = "0.1.0" }: OnboardingProps) {
 
   return (
     <section className="onboarding" aria-labelledby="onboarding-title">
-      <div className="onboarding__inner">
-        <p className="kicker">
-          <span className="kicker__dot" aria-hidden="true" />
-          <span>Sebelum mulai</span>
-          <span className="kicker__sep" aria-hidden="true">
-            /
-          </span>
-          <span className="kicker__strong">Profil offline</span>
-        </p>
-
-        <h1 className="display onboarding__display" id="onboarding-title">
-          Siapa nama
-          <br />
-          <em>pemainnya?</em>
+      <div className="onboarding__panel">
+        <p className="onboarding__wordmark">Clux</p>
+        <h1 className="onboarding__title" id="onboarding-title">
+          Nama pemain
         </h1>
-
-        <p className="lede">
-          Nama ini dipakai sebagai profil offline untuk singleplayer. Bisa diganti kapan saja di Pengaturan — dan
-          nanti, saat akun Microsoft hadir, profil ini tetap tersimpan sebagai cadangan.
+        <p className="onboarding__desc">
+          Profil offline untuk singleplayer. Bisa diubah kapan saja di Pengaturan.
         </p>
 
         <form className="onboarding__form" onSubmit={submit} noValidate>
-          <label className="onboarding__field" htmlFor="onboarding-name">
-            <span className="mono" aria-hidden="true">
-              Nama
-            </span>
+          <label className="field" htmlFor="onboarding-name">
+            <span className="label">Nama</span>
             <input
               id="onboarding-name"
+              className="input"
               name="username"
               type="text"
               value={name}
@@ -66,37 +52,25 @@ export function Onboarding({ onDone, version = "0.1.0" }: OnboardingProps) {
               autoCapitalize="off"
               spellCheck={false}
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "onboarding-error" : "onboarding-helper"}
+              aria-describedby={error ? "onboarding-error" : "onboarding-hint"}
             />
           </label>
 
-          <div className="onboarding__helper" id="onboarding-helper">
-            <span>01 — Identitas</span>
-            <span>Maks. 16 karakter · A–Z, 0–9, _</span>
-          </div>
-
           {error ? (
-            <p className="onboarding__error" id="onboarding-error" role="alert">
+            <p className="field__error" id="onboarding-error" role="alert">
               {error}
             </p>
-          ) : null}
+          ) : (
+            <p className="hint" id="onboarding-hint">
+              3–16 karakter: huruf, angka, garis bawah.
+            </p>
+          )}
 
-          <div className="onboarding__actions">
-            <button type="submit" className="btn btn--primary">
-              Mulai
-              <span className="btn__arrow" aria-hidden="true">
-                →
-              </span>
-            </button>
-            <span className="mono">Tanpa akun · Tanpa kata sandi</span>
-          </div>
+          <button type="submit" className="btn btn--primary">
+            Lanjut
+          </button>
         </form>
       </div>
-
-      <footer className="onboarding__foot">
-        <span>Clux Launcher — Edisi Windows v{version}</span>
-        <span>Minecraft: Java Edition</span>
-      </footer>
     </section>
   );
 }

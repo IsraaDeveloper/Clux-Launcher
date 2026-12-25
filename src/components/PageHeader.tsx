@@ -1,30 +1,15 @@
 import type { ReactNode } from "react";
 
 interface PageHeaderProps {
-  kicker: string;
-  kickerTail?: string;
-  title: ReactNode;
-  lede?: ReactNode;
-  size?: "lg" | "md";
+  title: string;
+  description?: ReactNode;
 }
 
-export function PageHeader({ kicker, kickerTail, title, lede, size = "lg" }: PageHeaderProps) {
+export function PageHeader({ title, description }: PageHeaderProps) {
   return (
     <header className="page-head">
-      <p className="kicker">
-        <span className="kicker__dot" aria-hidden="true" />
-        <span>{kicker}</span>
-        {kickerTail ? (
-          <>
-            <span className="kicker__sep" aria-hidden="true">
-              /
-            </span>
-            <span className="kicker__strong">{kickerTail}</span>
-          </>
-        ) : null}
-      </p>
-      <h1 className={`display${size === "md" ? " display--md" : ""}`}>{title}</h1>
-      {lede ? <p className="lede">{lede}</p> : null}
+      <h1 className="page-title">{title}</h1>
+      {description ? <p className="page-desc">{description}</p> : null}
     </header>
   );
 }

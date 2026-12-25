@@ -82,19 +82,17 @@ export default function App() {
   }, []);
 
   const availableCount = runtimes.filter((runtime) => runtime.available).length;
-  const version = appInfo?.version ?? "0.1.0";
 
   return (
     <div className="app">
-      <TitleBar version={version} />
+      <TitleBar />
 
       {username === null ? (
-        <Onboarding onDone={handleOnboard} version={version} />
+        <Onboarding onDone={handleOnboard} />
       ) : (
         <div className="app-body">
           <Rail
             page={page}
-            version={version}
             username={username}
             available={availableCount}
             total={runtimes.length}

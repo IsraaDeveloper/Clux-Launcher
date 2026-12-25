@@ -23,16 +23,3 @@ export interface AppInfo {
   runtimesDir: string | null;
   runtimesBundled: boolean;
 }
-
-export interface NavItem {
-  id: PageId;
-  index: string;
-  label: string;
-}
-
-export interface PreviewVersion {
-  id: string;
-  channel: "Release" | "Snapshot" | "Legacy";
-  java: number;
-  status: "Didukung" | "Segera" | "Legacy";
-}

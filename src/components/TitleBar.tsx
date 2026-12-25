@@ -2,11 +2,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../lib/ipc";
 
-interface TitleBarProps {
-  version: string;
-}
-
-export function TitleBar({ version }: TitleBarProps) {
+export function TitleBar() {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -58,11 +54,7 @@ export function TitleBar({ version }: TitleBarProps) {
 
   return (
     <header className="titlebar">
-      <div className="titlebar__drag" data-tauri-drag-region onDoubleClick={toggleMaximize}>
-        <span className="titlebar__meta" data-tauri-drag-region>
-          <b>Clux Launcher</b> &nbsp;·&nbsp; Edisi Windows &nbsp;·&nbsp; v{version}
-        </span>
-      </div>
+      <div className="titlebar__drag" data-tauri-drag-region onDoubleClick={toggleMaximize} />
 
       <div className="titlebar__controls">
         <button type="button" className="win-btn" onClick={minimize} aria-label="Perkecil jendela" title="Perkecil">

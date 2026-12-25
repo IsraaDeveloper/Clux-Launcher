@@ -10,7 +10,7 @@ interface SettingsPageProps {
   onUsernameChange: (name: string) => void;
 }
 
-const USERNAME_PATTERN = /^[A-Za-z0-9_]{1,16}$/;
+const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/;
 
 export function SettingsPage({ username, runtimes, appInfo, loading, onUsernameChange }: SettingsPageProps) {
   const [draft, setDraft] = useState(username);
@@ -25,7 +25,7 @@ export function SettingsPage({ username, runtimes, appInfo, loading, onUsernameC
     event.preventDefault();
     const candidate = draft.trim();
     if (!USERNAME_PATTERN.test(candidate)) {
-      setError("Nama harus 1–16 karakter dan hanya boleh berisi huruf, angka, atau garis bawah.");
+      setError("Nama harus 3–16 karakter dan hanya boleh berisi huruf, angka, atau garis bawah.");
       setSaved(false);
       return;
     }
@@ -41,30 +41,22 @@ export function SettingsPage({ username, runtimes, appInfo, loading, onUsernameC
 
   return (
     <>
-      <PageHeader
-        kicker="Pengaturan"
-        kickerTail="Edisi Windows"
-        size="md"
-        title={
-          <>
-            Setelan<em>.</em>
-          </>
-        }
-        lede="Profil offline, runtime Java yang dibundel, dan lokasi penyimpanan. Pengaturan peluncuran seperti RAM, resolusi, dan renderer menyusul bersama mesin launch."
-      />
+      <PageHeader title="Pengaturan" description="Profil offline, runtime Java bawaan, dan lokasi penyimpanan." />
 
-      <section className="block" aria-labelledby="settings-profile-title">
-        <div className="block__head">
-          <h2 className="block__title" id="settings-profile-title">
-            Profil <em>offline.</em>
+      <section className="section" aria-labelledby="settings-profile-title">
+        <div className="section-head">
+          <h2 className="section-title" id="settings-profile-title">
+            Profil offline
           </h2>
-          <span className="section-note">Dipakai untuk singleplayer</span>
+          <span className="section-meta">Singleplayer</span>
         </div>
         <form onSubmit={submitProfile} noValidate>
-          <div className="field-row">
+          <div className="form-row">
             <label className="field" htmlFor="settings-username">
+              <span className="label">Nama</span>
               <input
                 id="settings-username"
+                className="input"
                 name="username"
                 type="text"
                 value={draft}
@@ -79,12 +71,12 @@ export function SettingsPage({ username, runtimes, appInfo, loading, onUsernameC
                 }}
               />
             </label>
-            <button type="submit" className="btn btn--primary btn--small" disabled={draft.trim() === username}>
-              Simpan nama
+            <button type="submit" className="btn btn--primary" disabled={draft.trim() === username}>
+              Simpan
             </button>
           </div>
-          <p className="field__hint">
-            {saved ? "Tersimpan · " : ""}Maks. 16 karakter · A–Z, 0–9, garis bawah
+          <p className={`hint${saved ? " hint--saved" : ""}`} role="status">
+            {saved ? "Nama tersimpan." : "3–16 karakter: huruf, angka, garis bawah."}
           </p>
           {error ? (
             <p className="field__error" role="alert">
@@ -94,62 +86,57 @@ export function SettingsPage({ username, runtimes, appInfo, loading, onUsernameC
         </form>
       </section>
 
-      <section className="block" aria-labelledby="settings-runtime-title">
-        <div className="block__head">
-          <h2 className="block__title" id="settings-runtime-title">
-            Runtime <em>built-in.</em>
+      <section className="section" aria-labelledby="settings-runtime-title">
+        <div className="section-head">
+          <h2 className="section-title" id="settings-runtime-title">
+            Runtime Java
           </h2>
-          <span className="section-note">{loading ? "Memeriksa…" : `${available}/${total} siap`}</span>
+          <span className="section-meta">{loading ? "Memeriksa…" : `${available}/${total} siap`}</span>
         </div>
         {loading ? (
-          <p className="block__note">Memeriksa runtime Java yang terpasang…</p>
+          <p className="section-note">Memeriksa runtime…</p>
         ) : runtimes.length === 0 ? (
-          <p className="block__note">
-            Runtime hanya bisa dideteksi saat aplikasi dijalankan lewat Tauri. Di browser pratinjau ini daftar runtime
-            sengaja dikosongkan.
-          </p>
+          <p className="section-note">Runtime hanya bisa dideteksi saat aplikasi dijalankan lewat Tauri.</p>
         ) : (
-          <div className="rt-list">
+          <ul className="list">
             {runtimes.map((runtime) => (
-              <div key={runtime.major} className="rt-row">
-                <p className="rt-row__major">
-                  {runtime.major}
-                  <span>Java</span>
-                </p>
-                <div className="rt-row__main">
-                  <p className="rt-row__title">
+              <li key={runtime.major} className="list__row">
+                <span className="list__label">Java {runtime.major}</span>
+                <span className="list__main">
+                  <span className="list__title">
                     {runtime.available ? (runtime.javaVersion ?? "Versi tidak diketahui") : "Belum terpasang"}
-                    {runtime.release ? <small>{runtime.release}</small> : null}
-                  </p>
-                  <p
-                    className={`rt-row__path${runtime.available ? " selectable" : " rt-row__path--warn"}`}
+                    {runtime.available && runtime.release ? <small>{runtime.release}</small> : null}
+                  </span>
+                  <span
+                    className={`list__detail${runtime.available ? " selectable" : " list__detail--warn"}`}
                     title={runtime.available ? (runtime.dir ?? undefined) : undefined}
                   >
-                    {runtime.available ? (runtime.dir ?? runtime.javaExe ?? "—") : (runtime.reason ?? "Runtime belum tersedia.")}
-                  </p>
-                </div>
-                <span className={`rt-row__status${runtime.available ? " rt-row__status--ok" : ""}`}>
+                    {runtime.available
+                      ? (runtime.dir ?? runtime.javaExe ?? "—")
+                      : (runtime.reason ?? "Runtime belum tersedia.")}
+                  </span>
+                </span>
+                <span className={`status${runtime.available ? " status--ok" : ""}`}>
                   <span className={`dot${runtime.available ? " dot--on" : " dot--off"}`} aria-hidden="true" />
                   {runtime.available ? "Siap" : "Belum ada"}
                 </span>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
 
-      <section className="block" aria-labelledby="settings-storage-title">
-        <div className="block__head">
-          <h2 className="block__title" id="settings-storage-title">
-            Penyimpanan<em>.</em>
+      <section className="section" aria-labelledby="settings-storage-title">
+        <div className="section-head">
+          <h2 className="section-title" id="settings-storage-title">
+            Penyimpanan
           </h2>
-          <span className="section-note">Folder data pengguna</span>
         </div>
-        <p className="block__note">
-          Manifest, versi, library, asset, natives, dan instance akan disimpan di folder ini. Runtime Java sendiri
-          ikut dibundel bersama aplikasi, jadi tidak perlu diunduh.
+        <p className="section-note">
+          Manifest, versi, library, aset, dan instance disimpan di folder ini. Runtime Java ikut dibundel bersama
+          aplikasi.
         </p>
-        <p className="path-box selectable" aria-label="Lokasi data">
+        <p className="path selectable" aria-label="Lokasi data">
           {dataDir}
         </p>
       </section>

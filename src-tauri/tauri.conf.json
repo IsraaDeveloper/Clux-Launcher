@@ -35,7 +35,7 @@
     "publisher": "IsraaDeveloper",
     "copyright": "Copyright © 2026 IsraaDeveloper",
     "category": "Game",
-    "shortDescription": "Launcher Minecraft: Java Edition dengan tipografi editorial.",
+    "shortDescription": "Launcher Minecraft: Java Edition ringan dengan runtime Java 8, 17, 21, dan 25 bawaan.",
     "longDescription": "Clux Launcher menjalankan Minecraft: Java Edition di Windows dengan runtime Java 8, 17, 21, dan 25 built-in. Semua versi diambil langsung dari API Mojang.",
     "icon": [
       "icons/32x32.png",

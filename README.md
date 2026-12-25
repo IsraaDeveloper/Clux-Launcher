@@ -76,7 +76,9 @@ npm.cmd run tauri build
 
 Atau pakai pembungkus: `scripts/dev.ps1` dan `scripts/build.ps1`.
 
-Hasil installer NSIS ada di `src-tauri/target/release/bundle/nsis/`.
+Hasil installer NSIS ada di `src-tauri/target/release/bundle/nsis/`. Build Fase 0 dengan keempat runtime menghasilkan `Clux Launcher_0.1.0_x64-setup.exe` sekitar **114 MB** (x64, mode `currentUser`).
+
+> Runtime JRE ikut dipaketkan ke installer. Tanpa menjalankan `scripts/setup-runtimes.ps1`, aplikasi tetap bisa dibangun tetapi keempat runtime akan tampil "Belum ada".
 
 ## Struktur Proyek
 

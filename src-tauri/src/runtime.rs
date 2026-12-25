@@ -69,9 +69,11 @@ struct RuntimeRoot {
 ///
 /// Checked in order:
 /// 1. `CLUX_RUNTIMES_DIR` environment override (useful for tests/CI).
-/// 2. `src-tauri/resources/runtimes` next to the crate (dev builds and local runs).
-/// 3. `runtimes/` and `resources/runtimes/` inside Tauri's resource directory
-///    (installed builds; exact layout depends on how the bundle maps resources).
+/// 2. Bundled resources in release builds: `resources/runtimes/` and `runtimes/`
+///    inside Tauri's resource directory.
+/// 3. `src-tauri/resources/runtimes` next to the crate. In debug builds this is
+///    tried before the resource directory; in release builds it is only a last
+///    resort so a locally installed checkout never masks the bundled runtimes.
 fn find_runtime_root(app: &AppHandle) -> Option<RuntimeRoot> {
     let mut candidates: Vec<(PathBuf, bool)> = Vec::new();
 
@@ -81,17 +83,25 @@ fn find_runtime_root(app: &AppHandle) -> Option<RuntimeRoot> {
         }
     }
 
-    candidates.push((
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join("runtimes"),
-        false,
-    ));
+    let dev_dir = || {
+        (
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources")
+                .join("runtimes"),
+            false,
+        )
+    };
+
+    #[cfg(debug_assertions)]
+    candidates.push(dev_dir());
 
     if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push((resource_dir.join("runtimes"), true));
         candidates.push((resource_dir.join("resources").join("runtimes"), true));
+        candidates.push((resource_dir.join("runtimes"), true));
     }
+
+    #[cfg(not(debug_assertions))]
+    candidates.push(dev_dir());
 
     let existing: Vec<(PathBuf, bool)> = candidates
         .into_iter()
@@ -103,7 +113,24 @@ fn find_runtime_root(app: &AppHandle) -> Option<RuntimeRoot> {
         .find(|(path, _)| has_any_runtime(path))
         .or_else(|| existing.first())
         .cloned()
-        .map(|(path, bundled)| RuntimeRoot { path, bundled })
+        .map(|(path, bundled)| RuntimeRoot {
+            path: simplify_path(path),
+            bundled,
+        })
+}
+
+/// Tauri's `resource_dir()` on Windows is a verbatim path (`\\?\D:\...`).
+/// Strip that prefix for ordinary drive paths so the UI shows and stores a
+/// familiar path. Non-disk paths (e.g. verbatim UNC shares) are left untouched.
+fn simplify_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(rest);
+        }
+    }
+    path
 }
 
 fn has_any_runtime(root: &Path) -> bool {
@@ -204,5 +231,31 @@ pub fn app_info(app: &AppHandle) -> AppInfo {
             .as_ref()
             .map(|entry| entry.path.to_string_lossy().into_owned()),
         runtimes_bundled: root.map(|entry| entry.bundled).unwrap_or(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::simplify_path;
+    use std::path::PathBuf;
+
+    #[test]
+    fn strips_verbatim_prefix_from_drive_paths() {
+        assert_eq!(
+            simplify_path(PathBuf::from(r"\\?\D:\Clux\resources\runtimes")),
+            PathBuf::from(r"D:\Clux\resources\runtimes")
+        );
+    }
+
+    #[test]
+    fn keeps_regular_paths_unchanged() {
+        assert_eq!(
+            simplify_path(PathBuf::from(r"D:\Clux\resources\runtimes")),
+            PathBuf::from(r"D:\Clux\resources\runtimes")
+        );
+        assert_eq!(
+            simplify_path(PathBuf::from(r"\\server\share\runtimes")),
+            PathBuf::from(r"\\server\share\runtimes")
+        );
     }
 }

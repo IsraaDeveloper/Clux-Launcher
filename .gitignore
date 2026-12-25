@@ -5,6 +5,7 @@ node_modules/
 dist/
 dist-ssr/
 target/
+crates/target/
 src-tauri/target/
 src-tauri/gen/
 

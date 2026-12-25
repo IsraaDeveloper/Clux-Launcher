@@ -74,6 +74,24 @@ struct RuntimeRoot {
 /// 3. `src-tauri/resources/runtimes` next to the crate. In debug builds this is
 ///    tried before the resource directory; in release builds it is only a last
 ///    resort so a locally installed checkout never masks the bundled runtimes.
+/// Where an override via CLI/env points, else `%APPDATA%\CluxLauncher`.
+pub(crate) fn resolve_data_dir(app: &AppHandle) -> PathBuf {
+    if let Some(overridden) = env::var_os("CLUX_DATA_DIR") {
+        if !overridden.is_empty() {
+            return PathBuf::from(overridden);
+        }
+    }
+    app.path()
+        .data_dir()
+        .map(|dir| dir.join(DATA_DIR_NAME))
+        .unwrap_or_else(|_| PathBuf::from(DATA_DIR_NAME))
+}
+
+/// Path to the runtime root (the folder that contains `8/`, `17/`, ...).
+pub(crate) fn runtime_root_path(app: &AppHandle) -> Option<PathBuf> {
+    find_runtime_root(app).map(|root| root.path)
+}
+
 fn find_runtime_root(app: &AppHandle) -> Option<RuntimeRoot> {
     let mut candidates: Vec<(PathBuf, bool)> = Vec::new();
 
@@ -189,10 +207,7 @@ fn probe_runtime(major: u32, root: Option<&RuntimeRoot>) -> RuntimeInfo {
         available: true,
         java_version: read_java_version(&major_dir),
         release: meta.release,
-        vendor: Some(
-            meta.vendor
-                .unwrap_or_else(|| "Eclipse Temurin".to_string()),
-        ),
+        vendor: Some(meta.vendor.unwrap_or_else(|| "Eclipse Temurin".to_string())),
         java_exe: Some(java_exe.to_string_lossy().into_owned()),
         dir: Some(major_dir.to_string_lossy().into_owned()),
         license: Some(
@@ -214,11 +229,7 @@ pub fn collect_runtime_status(app: &AppHandle) -> Vec<RuntimeInfo> {
 }
 
 pub fn app_info(app: &AppHandle) -> AppInfo {
-    let data_dir = app
-        .path()
-        .data_dir()
-        .map(|dir| dir.join(DATA_DIR_NAME))
-        .unwrap_or_else(|_| PathBuf::from(DATA_DIR_NAME));
+    let data_dir = resolve_data_dir(app);
 
     let root = find_runtime_root(app);
 

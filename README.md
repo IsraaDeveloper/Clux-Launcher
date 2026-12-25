@@ -10,8 +10,8 @@ Minecraft: Java Edition launcher untuk Windows — dibangun dari nol dengan **Ta
 |---|---|---|
 | 0 | Fondasi repo, Tauri + React, shell UI, runtime built-in (Java 8/17/21/25), status runtime | ✅ Selesai |
 | 1 | Core Rust: manifest Mojang, resolver, downloader SHA-1, argumen launch, CLI headless → main menu 1.21.x | ✅ Selesai |
-| 2 | UI fungsional: katalog versi nyata, instance, unduh, Mainkan, log | ⬜ Berikutnya |
-| 3 | Semua runtime & versi fokus (1.20.4, 1.21.11, 26.1.x, 26.4.1) | ⬜ |
+| 2 | UI fungsional: katalog versi nyata, instance, unduh, Mainkan, stop, log, ringkasan crash, pengaturan | ✅ Selesai |
+| 3 | Semua runtime & versi fokus (1.20.4, 1.21.11, 26.1.x, 26.4.1) | ⬜ Berikutnya |
 | 4 | Polish & installer NSIS `0.1.0` | ⬜ |
 
 Rencana lengkap ada di [`plan.md`](plan.md).
@@ -20,10 +20,23 @@ Rencana lengkap ada di [`plan.md`](plan.md).
 
 - Jendela Tauri tanpa dekorasi dengan title bar kustom (drag, perkecil, perbesar, tutup).
 - Onboarding profil offline (username 3–16 karakter) untuk singleplayer. Akun Microsoft menyusul di fase terpisah.
-- Halaman **Beranda**, **Versi** (pemetaan runtime + perintah CLI), **Pengaturan** (nama offline, status runtime built-in, lokasi data), dan **Tentang** (lisensi & komponen).
-- Backend Tauri `get_runtime_status` + `get_app_info`: mendeteksi runtime Java built-in beserta versi, rilis, lisensi, dan lokasinya.
-- **Mesin peluncuran Rust** (`crates/clux-core`): manifest & cache, rule evaluator Windows, resolusi library + natives x64, unduhan paralel dengan verifikasi SHA-1 dan pemakaian ulang file valid, ekstraksi natives, aset, argumen JVM/game, akun offline, peluncuran proses.
+- **Beranda** — daftar instance (status siap/berjalan/mengunduh, terakhir dimainkan), Mainkan atau Hentikan langsung, dan pintasan ke katalog.
+- **Versi** — katalog nyata dari manifest resmi Mojang (936 versi saat ini), pencarian, filter Semua/Release/Snapshot/Didukung/Terpasang, badge dukungan + Java, dan tombol Buat instance.
+- **Instance** — nama versi besar, status dukungan, Mainkan (unduh otomatis bila perlu lalu jalankan), Unduh saja, Batalkan, Hentikan; pengaturan per-instance (RAM maksimum, resolusi, renderer `--graphicsBackend` untuk 26.2+, argumen JVM tambahan); tab log Peluncuran/latest.log; hapus instance dengan konfirmasi; buka folder game.
+- **Drawer unduhan** — progres file/byte per tahap (metadata, client & library, natives, aset), bisa dibatalkan, selesai/gagal/dibatalkan.
+- **Log live & crash** — output Minecraft tampil langsung di halaman Instance, ringkasan crash (kode keluar + baris error terakhir) dengan tombol salin ringkasan.
+- **Pengaturan** — nama offline, RAM minimum/maksimum global, resolusi bawaan, status runtime built-in + lokasi data (buka folder), serta **Tentang** (lisensi & komponen).
+- Backend Tauri: 18 command (`get_runtime_status`, `get_app_info`, `get_settings`, `save_settings`, `fetch_versions`, `install_version`, `cancel_install`, `list_instances`, `get_instance`, `get_running_games`, `create_instance`, `update_instance`, `delete_instance`, `open_instance_folder`, `open_data_folder`, `get_instance_logs`, `launch_instance`, `stop_instance`) dan event `install-stage`, `install-progress`, `install-finished`, `game-started`, `game-log`, `game-exit`, `instances-changed`.
+- **Mesin peluncuran Rust** (`crates/clux-core`): manifest & cache, rule evaluator Windows, resolusi library + natives x64, unduhan paralel dengan verifikasi SHA-1 dan pemakaian ulang file valid, ekstraksi natives, aset, argumen JVM/game, akun offline, peluncuran proses, hook progres/tahap/pembatalan.
 - **CLI headless** (`crates/clux-cli`): daftar versi, pasang versi, dan jalankan Minecraft langsung dari terminal.
+
+### Cara pakai singkat
+
+1. Isi nama pemain offline saat pertama dibuka.
+2. Buka **Versi**, cari versi (mis. `1.21.11`), klik **Buat instance**.
+3. Di halaman Instance klik **Mainkan** — file game diunduh dengan progres di pojok kanan bawah, lalu Minecraft terbuka. Atau klik **Unduh saja** untuk memasang tanpa menjalankan.
+4. Setelah bermain, klik **Hentikan** (atau tutup jendela Minecraft). Log dan ringkasan keluar tampil di halaman Instance.
+5. Di **Pengaturan** atur RAM/resolusi bawaan serta nama profil; pengaturan khusus instance (termasuk renderer OpenGL/Vulkan untuk 26.2+) ada di halaman Instance.
 
 ## CLI Headless
 
@@ -131,12 +144,12 @@ Hasil installer NSIS ada di `src-tauri/target/release/bundle/nsis/`. Build denga
 ```
 clux-experiment/
 ├─ src/                     # Frontend React + TypeScript + Vite
-│  ├─ components/           # TitleBar, Rail, PageHeader
-│  ├─ pages/                # Onboarding, Home, Versions, Settings, About
-│  ├─ lib/                  # ipc.ts (invoke Tauri), types.ts
+│  ├─ components/           # TitleBar, Rail, PageHeader, DownloadDrawer
+│  ├─ pages/                # Onboarding, Home, Versions, Instance, Settings, About
+│  ├─ lib/                  # ipc.ts (invoke + event Tauri), types.ts, format.ts
 │  └─ styles/               # tokens.css, base.css, app.css
 ├─ src-tauri/               # Aplikasi Tauri 2 (Rust)
-│  ├─ src/                  # lib.rs, main.rs, runtime.rs
+│  ├─ src/                  # lib.rs, main.rs, runtime.rs, state.rs, catalog.rs, game.rs, commands.rs
 │  ├─ capabilities/         # izin jendela & plugin
 │  ├─ icons/                # ikon aplikasi (app-icon.svg → generated)
 │  └─ resources/runtimes/   # JRE built-in (gitignored, diisi script)
@@ -158,7 +171,7 @@ clux-experiment/
 ├─ libraries\   # library Maven dari Mojang
 ├─ assets\      # asset index, objek, logging config
 ├─ natives\     # natives hasil ekstrak (<sha1-16>\)
-├─ instances\   # <instance>\instance.json, game\, logs\launch.log
+├─ instances\   # <instance>\instance.json (pengaturan instance), game\ (dunia, latest.log), logs\launch.log
 └─ logs\        # log aplikasi
 ```
 

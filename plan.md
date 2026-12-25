@@ -140,19 +140,20 @@ Konsep: launcher yang tenang dan fungsional — latar near-black, teks warm off-
 4. **Bagian** (`section`) dengan judul kecil, hairline, dan isi berupa daftar baris atau pasangan `dt/dd`; tanpa kartu bertumpuk.
 5. **Daftar baris** (runtime, pemetaan versi, komponen): label di kiri, detail di tengah, status di kanan.
 6. **Title bar kustom** tanpa dekorasi (drag region + kontrol minimalis), menyatu dengan latar.
-7. **Command list** monospace dengan prompt `$` untuk perintah CLI di halaman Versi.
+7. **Drawer unduhan** tetap di pojok kanan bawah: judul versi, status, nama tahap, bar progres datar, jumlah file/byte, tombol Batalkan/Tutup.
 
 ### 4.4 Peta Layar
 
 | Layar | Isi |
 |---|---|
 | Pertama kali | Panel nama pemain offline (username 3–16 karakter) dan tombol "Lanjut" |
-| Beranda | Ringkasan (profil, runtime, folder data, versi) + daftar runtime Java bawaan |
-| Versi | Pemetaan versi → runtime + perintah CLI (katalog dan pemasangan lewat UI menyusul di Fase 2) |
-| Pengaturan | Ubah nama offline, status runtime Java (versi, rilis, folder, atau alasan belum tersedia), lokasi data |
+| Beranda | Daftar instance (nama versi, id, Java, dukungan, terakhir dimainkan, status, Mainkan/Hentikan/Batalkan, Detail) dan baris ringkas profil + runtime |
+| Versi | Katalog resmi Mojang: pencarian, filter Semua/Release/Snapshot/Didukung/Terpasang, Muat ulang, baris versi (id, tipe, tanggal rilis, badge Didukung/Lama, Java, tombol Buat instance/Buka) |
+| Instance | Judul versi besar, badge dukungan/Java/renderer, Mainkan/Hentikan/Batalkan, Unduh saja, Buka folder game, banner keluar/ringkasan crash, pengaturan instance (RAM, resolusi, renderer 26.2+, argumen JVM tambahan), log Peluncuran/latest.log, hapus instance |
+| Pengaturan | Nama offline, permainan (RAM minimum/maksimum, resolusi bawaan), status runtime Java, lokasi data + buka folder |
 | Tentang | Deskripsi singkat, versi, identifier, lisensi, repositori, komponen pihak ketiga, catatan hukum |
 
-Navigasi: rail kiri ramping berisi empat item teks tanpa nomor; status profil & runtime di bagian bawah. Jendela default 1180×760, minimum 980×640, resizable.
+Navigasi: rail kiri ramping berisi empat item teks tanpa nomor (halaman Instance disorot sebagai Beranda); status profil + runtime/bermain di bagian bawah. Jendela default 1180×760, minimum 980×640, resizable.
 
 ---
 
@@ -163,16 +164,16 @@ clux-experiment/  (= repo Clux-Launcher)
 ├─ plan.md · README.md · LICENSE · .gitignore
 ├─ package.json · vite.config.ts · tsconfig.json · index.html
 ├─ src/                          # Frontend React + TypeScript (Vite)
-│  ├─ app/                       # router/state, layout, title bar
+│  ├─ App.tsx                    # route hash, state, listener event Tauri
 │  ├─ pages/                     # onboarding, home, versions, instance, settings, about
-│  ├─ components/                # komponen editorial (Rule, MonoLabel, VersionRow, ...)
-│  ├─ styles/                    # tokens.css, base.css, fonts/ (woff2)
+│  ├─ components/                # TitleBar, Rail, PageHeader, DownloadDrawer
+│  ├─ styles/                    # tokens.css, base.css, app.css, fonts/ (woff2)
 │  └─ lib/                       # ipc.ts (invoke/listen), types.ts, format.ts
 ├─ src-tauri/                    # Aplikasi Tauri 2 (Rust)
 │  ├─ Cargo.toml · tauri.conf.json · build.rs
 │  ├─ capabilities/ · icons/
 │  ├─ resources/runtimes/        # JRE 8/17/21/25 (gitignored, diisi script)
-│  └─ src/                       # main.rs, commands/, launch/, state.rs
+│  └─ src/                       # main.rs, lib.rs, runtime.rs, state.rs, catalog.rs, game.rs, commands.rs
 ├─ crates/
 │  ├─ clux-core/                 # library Rust murni: manifest, rules, resolver, downloader, args, instance, settings
 │  └─ clux-cli/                  # CLI headless untuk tes cepat (install / launch / runtime)
@@ -190,13 +191,13 @@ clux-experiment/  (= repo Clux-Launcher)
   - Builder argumen JVM + game untuk Windows, penggantian placeholder, sanitasi flag.
   - Model `Instance`, `Settings`, `RuntimeMajor`, path; pemetaan versi → major Java (`javaVersion.majorVersion` → 8/17/21/25 dengan aturan fallback).
   - Trait `AccountProvider` dengan implementasi `OfflineAccount` (username → UUID deterministik) sebagai pintu masuk auth nanti.
-- **`src-tauri` (glue):**
-  - Tauri commands: `get_settings`, `save_settings`, `fetch_versions`, `create_instance`, `list_instances`, `update_instance`, `delete_instance`, `launch_instance`, `stop_instance`, `cancel_downloads`, `get_runtime_status`, `read_log`, `open_path`.
-  - Event ke frontend: `download-progress`, `install-stage`, `game-log`, `game-exit`, `instance-changed`.
-  - `launch/`: spawn `resources/runtimes/<major>/bin/java.exe` (atau path ekstrak di dev), flag `CREATE_NO_WINDOW`, working dir = `game/`, reader stdout/stderr → event + file log, kill process tree via `taskkill /PID <pid> /T /F` saat Stop.
+- **`src-tauri` (glue):** `state.rs` (data dir, HTTP client, reservasi versi, flag batal, proses berjalan), `catalog.rs` (badge dukungan), `game.rs` (filter log4j XML → baris terbaca, ring buffer, ringkasan crash), `commands.rs` (semua command), `runtime.rs` (deteksi runtime + info aplikasi).
+  - Tauri commands: `get_runtime_status`, `get_app_info`, `get_settings`, `save_settings`, `fetch_versions`, `install_version`, `cancel_install`, `list_instances`, `get_instance`, `get_running_games`, `create_instance`, `update_instance`, `delete_instance`, `open_instance_folder`, `open_data_folder`, `get_instance_logs`, `launch_instance`, `stop_instance`.
+  - Event ke frontend: `install-stage`, `install-progress`, `install-finished`, `game-started`, `game-log`, `game-exit`, `instances-changed`.
+  - Spawn `resources/runtimes/<major>/bin/java.exe` lewat `LaunchSpec::command()` (`CREATE_NO_WINDOW`), working dir = `instances/<id>/game/`, reader stdout/stderr → event `game-log` + `instances/<id>/logs/launch.log`, kill process tree via `taskkill /PID <pid> /T /F` saat Stop. `game-started` selalu dikirim sebelum `game-exit`.
   - Path runtime: dev → `src-tauri/resources/runtimes`; release → `resource_dir()` Tauri. Dicek saat startup dan dikirim ke UI.
-  - Plugin minimal: `tauri-plugin-opener` (buka folder), `tauri-plugin-dialog` (pilih folder game di fase berikut), `tauri-plugin-window-state` (opsional).
-- **Frontend:** React + TypeScript + Vite. Tanpa UI kit berat; styling memakai CSS Modules + design tokens (tidak wajib Tailwind). State ringan (Zustand atau Context). Semua I/O lewat `invoke`/`listen`; tidak ada HTTP langsung dari WebView.
+  - Plugin minimal: `tauri-plugin-opener` (izin plugin; buka folder memakai `explorer.exe`).
+- **Frontend:** React + TypeScript + Vite. Tanpa UI kit berat; styling CSS biasa + design tokens. State ringan di `App.tsx` (`useState` + listener event Tauri), semua I/O lewat `invoke`/`listen`; tidak ada HTTP langsung dari WebView.
 
 ### 5.2 Alur Launch
 
@@ -205,12 +206,12 @@ clux-experiment/  (= repo Clux-Launcher)
 3. **Resolusi library** → evaluasi `rules` dengan `os.name=windows`, `os.arch=x86_64`, versi OS; ambil artifact utama + `natives-windows` x64 (buang natives arsitektur lain).
 4. **Download** → client jar, libraries, asset index, assets; paralel terbatas, progress, resume/lewati file valid (SHA1), cache lintas instance.
 5. **Natives** → ekstrak jar `natives-windows` ke `natives/<hash>/`.
-6. **Runtime** → major dari `javaVersion` (8/17/21/25); pastikan `runtimes/<major>/bin/java.exe` ada (built-in).
+6. **Runtime** → major dari `javaVersion` / pemetaan fallback id versi (8/17/21/25); pastikan `runtimes/<major>/bin/java.exe` ada (built-in).
 7. **Args** →
-   - JVM: `arguments.jvm` + `default-user-jvm` (rule Windows, versi OS ≥ 10.0.17134 → ZGC), placeholder `natives_directory`, `classpath`, `launcher_name=Clux Launcher`, `launcher_version`; tambah `-Xmx`/`-Xms` dari setting.
-   - Game: `arguments.game` + placeholder akun offline (`auth_player_name`, `auth_uuid`, `auth_access_token=""`, `clientid`, `auth_xuid`), `version_name`, `game_directory`, `assets_root`, `assets_index_name`, `version_type`, resolusi; untuk 26.2+ tambah `--graphicsBackend` bila user memilih.
-8. **Spawn** proses terpisah; stdout/stderr dialirkan ke UI dan `instances/<id>/logs/<timestamp>.log`; status bermain/keluar dikirim lewat event.
-9. **Selesai/crash** → exit code + ringkasan exception (`FATAL`/stack trace) + tombol salin/buka log.
+   - JVM: `arguments.jvm` dari version JSON + logging config `-Dlog4j.configurationFile=...`, placeholder `natives_directory`, `classpath`, `launcher_name=Clux Launcher`, `launcher_version`; `-Xms`/`-Xmx` dari setting global atau override instance; argumen JVM tambahan instance ditambahkan di akhir.
+   - Game: `arguments.game` + placeholder akun offline (`auth_player_name`, `auth_uuid`, `auth_access_token=0`, `clientid=""`, `auth_xuid=""`), `version_name`, `game_directory`, `assets_root`, `assets_index_name`, `version_type`, resolusi (`--width`/`--height` bila diatur); untuk 26.2+ tambah `--graphicsBackend opengl|vulkan` bila user memilih (default mengikuti versi).
+8. **Spawn** proses terpisah; stdout/stderr (XML log4j) diubah menjadi baris `[thread/LEVEL]: pesan`, dialirkan live ke UI (`game-log`) dan ditulis ke `instances/<id>/logs/launch.log`; status bermain/keluar (`game-started`, `game-exit`) dikirim lewat event. Log mentah Minecraft tetap di `game/logs/latest.log`.
+9. **Selesai/crash** → exit code + ringkasan baris error/fatal terakhir + tombol salin ringkasan; Stop pengguna (`taskkill /T /F`) ditandai "dihentikan", bukan crash.
 
 ---
 
@@ -273,14 +274,14 @@ Repo saat ini hanya berisi `LICENSE`; Fase 0 dimulai dengan clone ke folder kerj
 - **Selesai bila:** `clux launch 1.21.x --offline Clux` membuka Minecraft sampai **main menu** dari terminal. ✅ Diverifikasi dengan 1.21.11 (Java 21): unduh 4.655 file (525,9 MB), pemakaian ulang 100% pada jalankan ulang, jendela "Minecraft 1.21.11" sampai main menu, keluar bersih (exit 0). Push.
 
 ### Fase 2 — UI utama yang fungsional
-- [ ] Onboarding username offline; Beranda; halaman Versi (API Mojang, cari, filter, badge dukungan, buat instance); halaman Instance.
-- [ ] Alur unduh dengan drawer progress + event `download-progress`; tombol **Mainkan**; status bermain; stop; log live + log viewer; ringkasan crash.
-- [ ] Pengaturan (RAM, resolusi, lokasi data), Tentang + lisensi.
-- **Selesai bila:** dari UI: buat instance 1.21.x → unduh → Mainkan → masuk world baru → keluar → lihat log. Push.
+- [x] Onboarding username offline; Beranda (daftar instance, Mainkan/Detail); halaman Versi (katalog 936 versi dari manifest resmi Mojang, cari, filter Semua/Release/Snapshot/Didukung/Terpasang, badge dukungan, Muat ulang, buat instance); halaman Instance (judul versi besar, badge dukungan/Java, Mainkan/Hentikan/Batalkan, Unduh saja, pengaturan instance: RAM, resolusi, renderer 26.2+, argumen JVM tambahan).
+- [x] Alur unduh dengan drawer progress (event `install-stage`, `install-progress`, `install-finished`) + tombol Batalkan; tombol **Mainkan** (unduh lalu jalankan otomatis); status bermain; stop via `taskkill`; log live + tab log Peluncuran/latest.log; banner keluar + ringkasan crash + salin ringkasan.
+- [x] Pengaturan global (RAM min/maks, resolusi, profil, lokasi data + buka folder), Tentang + lisensi, hapus instance dengan konfirmasi.
+- **Selesai bila:** dari UI: buat instance 1.21.x → unduh → Mainkan → masuk world baru → keluar → lihat log. ✅ Diverifikasi di jendela Tauri nyata: buat instance `1.21.11` dari halaman Versi → Mainkan (tahap metadata/files/natives/assets, 4.593 file dipakai ulang) → main menu → Singleplayer → New World → keluar → banner "Minecraft ditutup" + log tampil. Unduh penuh `1.20.4` dari UI (3.843 file, 710 MB, ±87 dtk) → Mainkan dengan Java 17 → Hentikan (banner "Minecraft dihentikan", proses Java berhenti). Ringkasan crash diuji dengan argumen JVM salah (kode 1 + `Error: A fatal exception has occurred...`), pembatalan unduhan `26.4.1` dan pelepasan reservasi diuji, selector renderer 26.4.1 + hapus instance diuji. Push.
 
 ### Fase 3 — Semua runtime & versi fokus (termasuk 26.4.x)
 - [ ] Verifikasi 1.20.4 (Java 17), 1.21.11 (Java 21), 26.1.x (Java 25, GLFW), 26.4.1 (Java 25, SDL3; Vulkan default + fallback `--graphicsBackend opengl`).
-- [ ] Selector renderer di Pengaturan/Instance untuk 26.2+.
+- [x] Selector renderer di halaman Instance untuk 26.2+ (selesai di Fase 2: Bawaan versi/OpenGL/Vulkan → `--graphicsBackend`; UI & penyimpanan instance 26.4.1 sudah diverifikasi; peluncuran Vulkan/OpenGL 26.4.1 diuji di fase ini).
 - [ ] Penanganan quirk version JSON per kelompok (flag JVM baru, `default-user-jvm`, path natives).
 - [ ] (Opsional cepat) uji satu versi legacy 1.8.9/1.12.2 dengan Java 8 built-in → tandai status dukungan di UI.
 - **Selesai bila:** keempat perwakilan versi fokus masuk main menu dan world baru dari aplikasi. Push.
@@ -320,7 +321,7 @@ Repo saat ini hanya berisi `LICENSE`; Fase 0 dimulai dengan clone ke folder kerj
 
 ## 10. Definisi Versi `0.1.0`
 
-- Installer Windows x64 terpasang dan membuka Clux Launcher dengan desain "Editorial Ink".
+- Installer Windows x64 terpasang dan membuka Clux Launcher dengan desain gelap minimalis.
 - Semua versi dari API Mojang tampil; 1.20–26.4.x bisa diunduh dan dimainkan (offline, singleplayer) memakai runtime built-in.
 - Pengaturan dasar, log, dan penanganan crash berfungsi.
 
